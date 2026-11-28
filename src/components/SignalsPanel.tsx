@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { RefreshCw, X } from "lucide-react";
+import { ArrowUpCircle, RefreshCw, X } from "lucide-react";
 import { useTranslation } from "../i18n";
+import { UpdateInfo } from "../utils/updates";
 import { getApiUrl } from "../utils/apiBase";
 import { getPersistentItem, setPersistentItem } from "../utils/persistentStore";
 
@@ -185,6 +186,8 @@ interface SignalsPanelProps {
     error: boolean;
     onRefresh: () => void;
     onClose: () => void;
+    update?: UpdateInfo | null;
+    onOpenUpdate?: () => void;
 }
 
 export function SignalsPanel({
@@ -194,6 +197,8 @@ export function SignalsPanel({
     error,
     onRefresh,
     onClose,
+    update = null,
+    onOpenUpdate,
 }: SignalsPanelProps) {
     const { t } = useTranslation();
     const formattedCount = String(feed.signals.length).padStart(2, "0");
@@ -272,6 +277,37 @@ export function SignalsPanel({
 
             {/* Signal Cards List */}
             <div className="relative z-10 max-h-[min(380px,calc(100vh-280px))] overflow-y-auto p-4 flex flex-col gap-3">
+                {update && (
+                    <button
+                        type="button"
+                        onClick={onOpenUpdate}
+                        title={t("update.open")}
+                        aria-label={t("update.open")}
+                        className="relative overflow-hidden rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-subtle)] p-4 text-left cursor-pointer hover:brightness-110 transition-all"
+                    >
+                        <span
+                            aria-hidden="true"
+                            className="spotlight-field rounded-2xl"
+                        />
+                        <span className="relative z-10 flex items-center gap-3">
+                            <span className="w-8 h-8 rounded-full border border-[var(--accent-border)] bg-[var(--bg-island)] flex items-center justify-center text-[var(--accent-text)] shrink-0">
+                                <ArrowUpCircle className="w-4 h-4 animate-pulse" />
+                            </span>
+                            <span className="flex flex-col min-w-0">
+                                <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                    {t("update.available")}
+                                </span>
+                                <span className="text-[11px] font-mono text-[var(--accent-text)]">
+                                    v{update.version}
+                                </span>
+                            </span>
+                            <span className="ml-auto text-[11px] font-semibold text-[var(--accent-text)] shrink-0">
+                                {t("update.open")}
+                            </span>
+                        </span>
+                    </button>
+                )}
+
                 {isLoading ? (
                     <div className="py-10 text-center text-xs text-[var(--text-secondary)]">
                         {t("signals.loading")}

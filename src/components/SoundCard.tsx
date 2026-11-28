@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { PlaybackTrackInfo, SoundItem } from '../types/sound';
 import { useTranslation } from '../i18n';
+import { getCategoryLabel } from '../utils/categoryLabel';
 
 interface SoundCardProps {
   sound: SoundItem;
@@ -71,7 +72,7 @@ export function SoundCard({
     return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
   };
 
-  const categoryLabel = t(`categories.${sound.category}`) || sound.category;
+  const categoryLabel = getCategoryLabel(t, sound.category);
 
   return (
     <motion.div

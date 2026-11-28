@@ -15,6 +15,7 @@ import {
     Music2,
     Pause,
     Play,
+    ArrowUpCircle,
 } from "lucide-react";
 import { useTranslation } from "../i18n";
 import {
@@ -25,6 +26,7 @@ import {
 } from "../types/sound";
 import { AudioVisualizer } from "./AudioVisualizer";
 import { AuditionSnapshot, auditionStore } from "../utils/auditionStore";
+import { checkForUpdateCached, UpdateInfo } from "../utils/updates";
 
 interface HeaderProps {
     searchQuery: string;
@@ -78,11 +80,31 @@ export function Header({
     const [audition, setAudition] = useState<AuditionSnapshot | null>(() =>
         auditionStore.getSnapshot(),
     );
+    const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+    const [isUpdateDismissed, setIsUpdateDismissed] = useState(false);
+    const [isUpdateSearch, setIsUpdateSearch] = useState(false);
     const [now, setNow] = useState(() => Date.now());
     const isMuted = routingConfig.masterVolume === 0;
 
     // Auditions from the Dış Kaynak tab feed the same island
     useEffect(() => auditionStore.subscribe(setAudition), []);
+
+    // Poll the release feed once per session; the island keeps the badge until
+    // the user clicks it, even if nothing is installed afterwards.
+    useEffect(() => {
+        let cancelled = false;
+        const timer = window.setTimeout(() => {
+            void checkForUpdateCached()
+                .then((info) => {
+                    if (!cancelled) setUpdateInfo(info);
+                })
+                .catch(() => {});
+        }, 2000);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, []);
 
     const isPlayingAny = activeTracks.length > 0;
     const auditionId = audition?.id ?? null;
@@ -91,6 +113,12 @@ export function Header({
     // The island owns the search bar whenever anything is audible
     const isPlayerMode = hasPlayback && !manualSearchWhilePlaying;
     const isAuditionMode = isPlayerMode && hasAudition;
+    // The update badge owns the island while nothing is audible
+    const isUpdateMode =
+        Boolean(updateInfo) &&
+        !isUpdateDismissed &&
+        !isUpdateSearch &&
+        !hasPlayback;
 
     useEffect(() => {
         if (!hasPlayback) {
@@ -106,21 +134,23 @@ export function Header({
         return () => window.clearInterval(timer);
     }, [hasPlayback, isPlayingAny]);
 
-    // Every new playback session / track re-expands the capsule
+    // Every new playback session / track / update notice re-expands the capsule
     useEffect(() => {
         setIsIslandCompact(false);
-    }, [hasPlayback, activeTracks.length, auditionId]);
+    }, [hasPlayback, activeTracks.length, auditionId, updateInfo?.version]);
 
-    // After 1.5s the player capsule settles back to the default search-bar size.
-    // Hovering keeps it expanded, opening the track list pins it open.
+    // After 1.5s the player / update capsule settles back to the default
+    // search-bar size. Hovering keeps it expanded, the track list pins it open.
     useEffect(() => {
-        if (!isPlayerMode || isIslandHovered || isTracksDrawerOpen) return;
+        if ((!isPlayerMode && !isUpdateMode) || isIslandHovered || isTracksDrawerOpen)
+            return;
         const timer = window.setTimeout(() => {
             setIsIslandCompact(true);
         }, 1500);
         return () => window.clearTimeout(timer);
     }, [
         isPlayerMode,
+        isUpdateMode,
         activeTracks.length,
         auditionId,
         isIslandHovered,
@@ -145,7 +175,7 @@ export function Header({
 
     // Shared hover zone: the island and the track stack below it behave as one surface
     const handleIslandMouseEnter = () => {
-        if (!isPlayerMode) return;
+        if (!isPlayerMode && !isUpdateMode) return;
         if (hoverCloseTimeoutRef.current) {
             window.clearTimeout(hoverCloseTimeoutRef.current);
             hoverCloseTimeoutRef.current = null;
@@ -200,6 +230,16 @@ export function Header({
         }
     };
 
+    const handleOpenUpdateNote = () => {
+        if (!updateInfo) return;
+        setIsUpdateDismissed(true);
+        if (window.electronAPI?.openExternal) {
+            window.electronAPI.openExternal(updateInfo.url);
+        } else {
+            window.open(updateInfo.url, "_blank", "noopener");
+        }
+    };
+
     const isWin10 = uiStyle === "win10";
     const isWin11 = uiStyle === "win11";
 
@@ -244,29 +284,43 @@ export function Header({
         : undefined;
 
     const isCompactPlayer = isPlayerMode && isIslandCompact;
+    // The update notice uses the exact same expanded/compact sizes as the player.
+    const isCompactIsland = isIslandCompact && (isPlayerMode || isUpdateMode);
 
-    const targetMaxWidth = isPlayerMode
-        ? isCompactPlayer
+    const targetMaxWidth = isUpdateMode
+        ? isCompactIsland
             ? 288
             : 536
-        : isSearchFocused
-          ? 448
-          : 288;
-    const targetHeight = isWin10
-        ? isPlayerMode
-            ? isCompactPlayer
-                ? 32
-                : 42
-            : isSearchFocused
-              ? 36
-              : 32
         : isPlayerMode
           ? isCompactPlayer
+              ? 288
+              : 536
+          : isSearchFocused
+            ? 448
+            : 288;
+    const targetHeight = isWin10
+        ? isUpdateMode
+            ? isCompactIsland
+                ? 32
+                : 42
+            : isPlayerMode
+              ? isCompactPlayer
+                  ? 32
+                  : 42
+              : isSearchFocused
+                ? 36
+                : 32
+        : isUpdateMode
+          ? isCompactIsland
               ? 36
               : 50
-          : isSearchFocused
-            ? 44
-            : 36;
+          : isPlayerMode
+            ? isCompactPlayer
+                ? 36
+                : 50
+            : isSearchFocused
+              ? 44
+              : 36;
 
     return (
         <header
@@ -300,7 +354,7 @@ export function Header({
                         damping: 32,
                     }}
                     className={`${dynamicIslandClass} ${
-                        isPlayerMode || isSearchFocused
+                        isUpdateMode || isPlayerMode || isSearchFocused
                             ? "border-[var(--accent-border)]"
                             : "border-[var(--border-subtle)]"
                     }`}
@@ -774,6 +828,107 @@ export function Header({
                                             </motion.button>
                                         </div>
                                     </div>
+                                )}
+                            </motion.div>
+                        ) : isUpdateMode && updateInfo ? (
+                            <motion.div
+                                key="dynamic-island-update"
+                                initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                                animate={{ opacity: 1, y: 0, scale: 1 }}
+                                exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                                transition={{
+                                    duration: 0.18,
+                                    ease: [0.22, 1, 0.36, 1],
+                                }}
+                                className="relative z-10 flex w-full items-center gap-2.5 min-w-0"
+                            >
+                                {/* Animated Windows 11 setup-style spotlight */}
+                                <span
+                                    aria-hidden="true"
+                                    className="spotlight-field rounded-full"
+                                />
+
+                                {isCompactIsland ? (
+                                    <div className="relative z-10 flex w-full items-center gap-2 min-w-0">
+                                        <div
+                                            className={`w-6 h-6 ${controlRadius} bg-[var(--accent-subtle)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent-text)] shrink-0`}
+                                        >
+                                            <ArrowUpCircle className="w-3 h-3 animate-pulse" />
+                                        </div>
+                                        <motion.button
+                                            type="button"
+                                            onClick={handleOpenUpdateNote}
+                                            title={t("update.open")}
+                                            aria-label={t("update.open")}
+                                            className="flex flex-1 min-w-0 items-center gap-1.5 text-left cursor-pointer"
+                                        >
+                                            <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                                {t("update.available")}
+                                            </span>
+                                            <span className="text-[10px] font-mono text-[var(--accent-text)] truncate">
+                                                v{updateInfo.version}
+                                            </span>
+                                        </motion.button>
+                                        <motion.button
+                                            type="button"
+                                            whileTap={{ scale: 0.9 }}
+                                            onClick={() => setIsUpdateSearch(true)}
+                                            title={t(
+                                                "playbackBar.switchToSearch",
+                                            )}
+                                            aria-label={t(
+                                                "playbackBar.switchToSearch",
+                                            )}
+                                            className={`w-6 h-6 flex items-center justify-center ${controlRadius} bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-hover)] transition-colors cursor-pointer shrink-0`}
+                                        >
+                                            <Search className="w-3 h-3" />
+                                        </motion.button>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <motion.button
+                                            type="button"
+                                            onClick={handleOpenUpdateNote}
+                                            title={t("update.open")}
+                                            aria-label={t("update.open")}
+                                            className="relative z-10 flex flex-1 items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                                        >
+                                            <div
+                                                className={`w-7 h-7 ${controlRadius} bg-[var(--accent-subtle)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent-text)] shrink-0`}
+                                            >
+                                                <ArrowUpCircle className="w-3.5 h-3.5 animate-pulse" />
+                                            </div>
+                                            <div className="flex-1 min-w-0 flex items-center gap-1.5">
+                                                <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                                    {t("update.available")}
+                                                </span>
+                                                <span className="text-[10px] font-mono text-[var(--accent-text)] truncate">
+                                                    v{updateInfo.version}
+                                                </span>
+                                            </div>
+                                            <span
+                                                className={`h-6 px-2 flex items-center ${controlRadius} bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[11px] font-semibold text-[var(--accent-text)] shrink-0`}
+                                            >
+                                                {t("update.open")}
+                                            </span>
+                                        </motion.button>
+
+                                        {/* Switch the island back to the search bar */}
+                                        <motion.button
+                                            type="button"
+                                            whileTap={{ scale: 0.9 }}
+                                            onClick={() => setIsUpdateSearch(true)}
+                                            title={t(
+                                                "playbackBar.switchToSearch",
+                                            )}
+                                            aria-label={t(
+                                                "playbackBar.switchToSearch",
+                                            )}
+                                            className={`relative z-10 w-7 h-7 flex items-center justify-center ${controlRadius} bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-hover)] transition-colors cursor-pointer shrink-0`}
+                                        >
+                                            <Search className="w-3.5 h-3.5" />
+                                        </motion.button>
+                                    </>
                                 )}
                             </motion.div>
                         ) : (

@@ -32,7 +32,7 @@ let subtitleOverlayWindow = null;
 let registeredShortcuts = new Set();
 let lastRequestedHotkeys = [];
 let hotkeyFilterConfig = {
-    enabled: true,
+    enabled: false,
     manuallyPaused: false,
     pauseInTextInputs: true,
     allowedApps: [],
@@ -44,8 +44,19 @@ let hotkeyFilterStatus = {
     activeTitle: undefined,
     matchedRuleName: undefined,
 };
+let autoKeysConfig = { enabled: false, rules: [] };
+let autoKeySender = null;
+let autoKeyTriggerWatcher = null;
+let autoKeyTriggerVks = [];
+const autoKeyDownSet = new Set();
+const autoKeyActiveRules = new Map();
+let lastForegroundInfo = { proc: "", title: "", isFullscreen: false };
 let fgWatcherTimer = null;
 let fgPsProcess = null;
+let fgWatchdogTimer = null;
+let fgRestartTimer = null;
+let fgLastEventAt = 0;
+let isAppQuitting = false;
 let subtitleOverlayVisible = false;
 let subtitleOverlayText = "";
 let subtitleOverlaySettings = {
@@ -680,11 +691,21 @@ function applyEffectiveHotkeyState(nextStatus) {
     }
 }
 
-function evaluateForegroundApp(activeProcess, activeTitle) {
+function evaluateForegroundApp(activeProcess, activeTitle, isTextInput) {
     if (hotkeyFilterConfig.manuallyPaused) {
         applyEffectiveHotkeyState({
             paused: true,
             reason: "manual",
+            activeProcess,
+            activeTitle,
+        });
+        return;
+    }
+
+    if (hotkeyFilterConfig.pauseInTextInputs && isTextInput === true) {
+        applyEffectiveHotkeyState({
+            paused: true,
+            reason: "input",
             activeProcess,
             activeTitle,
         });
@@ -702,8 +723,11 @@ function evaluateForegroundApp(activeProcess, activeTitle) {
 
     const enabledRules = (hotkeyFilterConfig.allowedApps || []).filter((r) => r && r.enabled);
     if (enabledRules.length === 0) {
+        // Filter is on but no app is whitelisted yet: block shortcuts everywhere
+        // until the user adds at least one allowed app.
         applyEffectiveHotkeyState({
-            paused: false,
+            paused: true,
+            reason: "allowlist",
             activeProcess,
             activeTitle,
         });
@@ -739,10 +763,365 @@ function evaluateForegroundApp(activeProcess, activeTitle) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Auto keys (Soundpad-style): press a key automatically while a sound plays.
+// ---------------------------------------------------------------------------
+
+const AUTO_KEY_VK = {
+    CTRL: 0x11,
+    CONTROL: 0x11,
+    ALT: 0x12,
+    SHIFT: 0x10,
+    WIN: 0x5b,
+    META: 0x5b,
+    SPACE: 0x20,
+    ENTER: 0x0d,
+    RETURN: 0x0d,
+    TAB: 0x09,
+    ESC: 0x1b,
+    ESCAPE: 0x1b,
+    BACKSPACE: 0x08,
+    DELETE: 0x2e,
+    INSERT: 0x2d,
+    HOME: 0x24,
+    END: 0x23,
+    PAGEUP: 0x21,
+    PAGEDOWN: 0x22,
+    UP: 0x26,
+    DOWN: 0x28,
+    LEFT: 0x25,
+    RIGHT: 0x27,
+    "`": 0xc0,
+    "-": 0xbd,
+    "=": 0xbb,
+    "[": 0xdb,
+    "]": 0xdd,
+    "\\": 0xdc,
+    ";": 0xba,
+    "'": 0xde,
+    ",": 0xbc,
+    ".": 0xbe,
+    "/": 0xbf,
+};
+
+function resolveAutoKeyVk(part) {
+    if (!part) return 0;
+    if (Object.prototype.hasOwnProperty.call(AUTO_KEY_VK, part)) {
+        return AUTO_KEY_VK[part];
+    }
+    if (/^[A-Z]$/.test(part)) return part.charCodeAt(0);
+    if (/^[0-9]$/.test(part)) return 0x30 + Number(part);
+    const fnKey = /^F([1-9]|1[0-9]|2[0-4])$/.exec(part);
+    if (fnKey) return 0x70 + Number(fnKey[1]) - 1;
+    const numpadKey = /^NUMPAD\s*([0-9])$/.exec(part);
+    if (numpadKey) return 0x60 + Number(numpadKey[1]);
+    return 0;
+}
+
+function resolveAutoKeyVkList(rawHotkey) {
+    const parts = String(rawHotkey || "")
+        .toUpperCase()
+        .split("+")
+        .map((part) => part.trim())
+        .filter(Boolean);
+    if (parts.length === 0 || parts.length > 3) return null;
+    const codes = [];
+    for (const part of parts) {
+        const vk = resolveAutoKeyVk(part);
+        if (!vk) return null;
+        codes.push(vk);
+    }
+    return codes;
+}
+
+const AUTO_KEY_SENDER_SCRIPT = `
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class LirKeySender {
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+}
+"@
+while ($true) {
+  $line = [Console]::In.ReadLine()
+  if ($line -eq $null) { break }
+  $parts = $line.Trim().Split(' ')
+  if ($parts.Length -lt 2) { continue }
+  $codes = @()
+  for ($i = 1; $i -lt $parts.Length; $i++) {
+    $codes += [Convert]::ToInt32($parts[$i], 16)
+  }
+  if ($parts[0] -eq 'D') {
+    foreach ($c in $codes) {
+      [LirKeySender]::keybd_event([byte]$c, 0, 0, [UIntPtr]::Zero)
+      Start-Sleep -Milliseconds 12
+    }
+  } elseif ($parts[0] -eq 'U') {
+    foreach ($c in $codes) {
+      [LirKeySender]::keybd_event([byte]$c, 0, 2, [UIntPtr]::Zero)
+      Start-Sleep -Milliseconds 12
+    }
+  }
+}
+`;
+
+function ensureAutoKeySender() {
+    if (process.platform !== "win32") return false;
+    if (autoKeySender && !autoKeySender.killed && autoKeySender.stdin.writable) {
+        return true;
+    }
+    try {
+        const child = spawn(
+            "powershell",
+            ["-NoProfile", "-WindowStyle", "Hidden", "-Command", AUTO_KEY_SENDER_SCRIPT],
+            { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] },
+        );
+        child.stdin.on("error", () => {});
+        child.on("error", (err) => {
+            console.warn("Auto key sender failed:", err);
+            if (autoKeySender === child) {
+                autoKeySender = null;
+                autoKeyHeldVks = [];
+            }
+        });
+        child.on("exit", () => {
+            if (autoKeySender === child) {
+                autoKeySender = null;
+                autoKeyHeldVks = [];
+            }
+        });
+        autoKeySender = child;
+        return true;
+    } catch (err) {
+        console.warn("Auto key sender could not start:", err);
+        autoKeySender = null;
+        return false;
+    }
+}
+
+function sendAutoKeyEvent(direction, vkList) {
+    if (!vkList || vkList.length === 0) return false;
+    if (!ensureAutoKeySender() || !autoKeySender?.stdin.writable) return false;
+    const payload = `${direction} ${vkList.map((vk) => vk.toString(16)).join(" ")}\n`;
+    try {
+        autoKeySender.stdin.write(payload);
+        return true;
+    } catch (err) {
+        console.warn("Auto key write failed:", err);
+        return false;
+    }
+}
+
+function autoKeyConditionMatches(rule) {
+    if (rule.condition === "fullscreen") {
+        return lastForegroundInfo.isFullscreen === true;
+    }
+    if (rule.condition === "app-foreground") {
+        const apps = (rule.apps || []).map(normProcName).filter(Boolean);
+        if (apps.length === 0) return false;
+        return apps.includes(normProcName(lastForegroundInfo.proc));
+    }
+    return true;
+}
+
+function releaseAutoKeys() {
+    for (const active of autoKeyActiveRules.values()) {
+        if (active && active.target) {
+            sendAutoKeyEvent("U", [...active.target].reverse());
+        }
+    }
+    autoKeyActiveRules.clear();
+    return true;
+}
+
+// A macro key: while the trigger key is held down, the rule's target key is
+// held (hold) or pressed once (tap). The trigger is watched globally through
+// GetAsyncKeyState so it works while another app has focus.
+const AUTO_KEY_TRIGGER_SCRIPT = (vkList) => `
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class LirKeyWatch {
+  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
+}
+"@
+$keys = @(${vkList.join(",")})
+$state = @{}
+foreach ($k in $keys) { $state[$k] = $false }
+$out = [Console]::Out
+while ($true) {
+  foreach ($k in $keys) {
+    $down = (([LirKeyWatch]::GetAsyncKeyState($k)) -band 0x8000) -ne 0
+    if ($down -ne $state[$k]) {
+      $state[$k] = $down
+      if ($down) { $out.WriteLine("D $k") } else { $out.WriteLine("U $k") }
+      $out.Flush()
+    }
+  }
+  Start-Sleep -Milliseconds 25
+}
+`;
+
+function stopAutoKeyTriggerWatcher() {
+    if (autoKeyTriggerWatcher) {
+        try {
+            autoKeyTriggerWatcher.kill();
+        } catch {}
+        autoKeyTriggerWatcher = null;
+    }
+    autoKeyTriggerVks = [];
+    autoKeyDownSet.clear();
+}
+
+function handleAutoKeyTriggerEdge(direction, vk) {
+    if (!Number.isFinite(vk) || !vk) return;
+    if (direction === "D") {
+        autoKeyDownSet.add(vk);
+    } else {
+        autoKeyDownSet.delete(vk);
+    }
+
+    if (!autoKeysConfig.enabled) return;
+    const rules = autoKeysConfig.rules || [];
+
+    if (direction === "D") {
+        for (const rule of rules) {
+            if (!rule || !rule.enabled) continue;
+            if (autoKeyActiveRules.has(rule.id)) continue;
+            const trigger = resolveAutoKeyVkList(rule.triggerHotkey);
+            if (!trigger || !trigger.includes(vk)) continue;
+            if (!trigger.every((code) => autoKeyDownSet.has(code))) continue;
+            if (!autoKeyConditionMatches(rule)) continue;
+            const target = resolveAutoKeyVkList(rule.hotkey);
+            if (!target) continue;
+
+            if (rule.mode === "tap") {
+                sendAutoKeyEvent("D", target);
+                setTimeout(
+                    () => sendAutoKeyEvent("U", [...target].reverse()),
+                    70,
+                );
+                autoKeyActiveRules.set(rule.id, { target: null });
+            } else {
+                sendAutoKeyEvent("D", target);
+                autoKeyActiveRules.set(rule.id, { target });
+            }
+        }
+        return;
+    }
+
+    for (const [ruleId, active] of [...autoKeyActiveRules]) {
+        const rule = rules.find((item) => item && item.id === ruleId);
+        const trigger = rule ? resolveAutoKeyVkList(rule.triggerHotkey) : null;
+        if (!trigger) {
+            if (active.target) {
+                sendAutoKeyEvent("U", [...active.target].reverse());
+            }
+            autoKeyActiveRules.delete(ruleId);
+            continue;
+        }
+        if (trigger.every((code) => autoKeyDownSet.has(code))) continue;
+        if (active.target) {
+            sendAutoKeyEvent("U", [...active.target].reverse());
+        }
+        autoKeyActiveRules.delete(ruleId);
+    }
+}
+
+function syncAutoKeyTriggerWatcher() {
+    if (process.platform !== "win32") return;
+
+    const codes = new Set();
+    if (autoKeysConfig.enabled) {
+        for (const rule of autoKeysConfig.rules || []) {
+            if (!rule || !rule.enabled) continue;
+            const trigger = resolveAutoKeyVkList(rule.triggerHotkey);
+            if (trigger) trigger.forEach((vk) => codes.add(vk));
+        }
+    }
+    const list = [...codes].sort((a, b) => a - b);
+    if (
+        autoKeyTriggerWatcher &&
+        list.join(",") === autoKeyTriggerVks.join(",")
+    ) {
+        return;
+    }
+
+    stopAutoKeyTriggerWatcher();
+    releaseAutoKeys();
+    autoKeyTriggerVks = list;
+    if (list.length === 0) return;
+
+    try {
+        const child = spawn(
+            "powershell",
+            [
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                AUTO_KEY_TRIGGER_SCRIPT(list),
+            ],
+            { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
+        );
+        let buffer = "";
+        child.stdout.setEncoding("utf8");
+        child.stdout.on("data", (chunk) => {
+            buffer += chunk;
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() || "";
+            for (const line of lines) {
+                const parts = line.trim().split(/\s+/);
+                if (parts.length !== 2) continue;
+                handleAutoKeyTriggerEdge(parts[0], parseInt(parts[1], 10));
+            }
+        });
+        child.on("error", (err) => {
+            console.warn("Auto key trigger watcher failed:", err);
+            if (autoKeyTriggerWatcher === child) {
+                autoKeyTriggerWatcher = null;
+                autoKeyDownSet.clear();
+            }
+        });
+        child.on("exit", () => {
+            if (autoKeyTriggerWatcher === child) {
+                autoKeyTriggerWatcher = null;
+                autoKeyDownSet.clear();
+            }
+        });
+        autoKeyTriggerWatcher = child;
+    } catch (err) {
+        console.warn("Auto key trigger watcher could not start:", err);
+        autoKeyTriggerWatcher = null;
+    }
+}
+
+function stopAutoKeySender() {
+    releaseAutoKeys();
+    stopAutoKeyTriggerWatcher();
+    if (autoKeySender) {
+        try {
+            autoKeySender.stdin.end();
+        } catch {}
+        try {
+            autoKeySender.kill();
+        } catch {}
+        autoKeySender = null;
+    }
+}
+
 function stopForegroundWatcher() {
     if (fgWatcherTimer) {
         clearInterval(fgWatcherTimer);
         fgWatcherTimer = null;
+    }
+    if (fgWatchdogTimer) {
+        clearInterval(fgWatchdogTimer);
+        fgWatchdogTimer = null;
+    }
+    if (fgRestartTimer) {
+        clearTimeout(fgRestartTimer);
+        fgRestartTimer = null;
     }
     if (fgPsProcess) {
         try {
@@ -752,13 +1131,57 @@ function stopForegroundWatcher() {
     }
 }
 
+function scheduleForegroundWatcherRestart() {
+    if (isAppQuitting || fgRestartTimer) return;
+    fgRestartTimer = setTimeout(() => {
+        fgRestartTimer = null;
+        startForegroundWatcherIfNeeded();
+    }, 3000);
+}
+
+function startForegroundWatcherHeartbeat(child) {
+    if (fgWatchdogTimer) clearInterval(fgWatchdogTimer);
+    fgLastEventAt = Date.now();
+    fgWatchdogTimer = setInterval(() => {
+        if (isAppQuitting || fgPsProcess !== child) return;
+        if (Date.now() - fgLastEventAt < 12000) return;
+        console.warn("Foreground watcher stalled; restarting.");
+        try {
+            child.kill();
+        } catch {}
+        if (fgPsProcess === child) fgPsProcess = null;
+        if (fgWatchdogTimer) {
+            clearInterval(fgWatchdogTimer);
+            fgWatchdogTimer = null;
+        }
+        startForegroundWatcherIfNeeded();
+    }, 4000);
+}
+
 function startForegroundWatcherIfNeeded() {
     const hasRules =
         hotkeyFilterConfig.enabled &&
         Array.isArray(hotkeyFilterConfig.allowedApps) &&
         hotkeyFilterConfig.allowedApps.some((r) => r && r.enabled);
 
-    if (!hasRules) {
+    // The text/password input guard and the empty-allowlist block apply
+    // independently from the app allowlist, so the watcher must also run when
+    // only one of those options is enabled.
+    // Auto keys also need foreground data for their conditions.
+    const needsAutoKeyContext =
+        autoKeysConfig.enabled &&
+        Array.isArray(autoKeysConfig.rules) &&
+        autoKeysConfig.rules.some(
+            (rule) => rule && rule.enabled && rule.condition && rule.condition !== "always",
+        );
+
+    const needsWatcher =
+        hasRules ||
+        hotkeyFilterConfig.enabled ||
+        hotkeyFilterConfig.pauseInTextInputs ||
+        needsAutoKeyContext;
+
+    if (!needsWatcher || isAppQuitting) {
         stopForegroundWatcher();
         if (hotkeyFilterConfig.manuallyPaused) {
             applyEffectiveHotkeyState({ paused: true, reason: "manual" });
@@ -771,33 +1194,110 @@ function startForegroundWatcherIfNeeded() {
     if (fgWatcherTimer || fgPsProcess) return;
 
     if (process.platform === "win32") {
+        // NOTE: $PID is a read-only PowerShell automatic variable; using it as the
+        // target process id made every loop iteration throw and the watcher never
+        // reported a foreground app (app allowlist silently ignored).
+        // Text detection combines the focused control class (native Win32/WinForms
+        // edit controls report ControlType.Pane through UIA) with UI Automation
+        // (Chromium/browser/Electron text fields report ControlType.Edit).
         const psScript = `
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
+[StructLayout(LayoutKind.Sequential)]
+public struct LirRect { public int left; public int top; public int right; public int bottom; }
+[StructLayout(LayoutKind.Sequential)]
+public struct LirGuiThreadInfo {
+  public int cbSize;
+  public int flags;
+  public IntPtr hwndActive;
+  public IntPtr hwndFocus;
+  public IntPtr hwndCapture;
+  public IntPtr hwndMenuOwner;
+  public IntPtr hwndMoveSize;
+  public IntPtr hwndCaret;
+  public LirRect rcCaret;
+}
+[StructLayout(LayoutKind.Sequential)]
+public struct LirMonitorInfo {
+  public int cbSize;
+  public LirRect rcMonitor;
+  public LirRect rcWork;
+  public uint dwFlags;
+}
 public class LirFg {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
   [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+  [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern int GetClassName(IntPtr hWnd, StringBuilder name, int count);
+  [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint idThread, ref LirGuiThreadInfo info);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out LirRect rect);
+  [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint dwFlags);
+  [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref LirMonitorInfo info);
 }
 "@
+$uiaReady = $false
+try {
+  Add-Type -AssemblyName UIAutomationClient
+  Add-Type -AssemblyName UIAutomationTypes
+  $uiaReady = $true
+} catch {}
 while ($true) {
   try {
     $hwnd = [LirFg]::GetForegroundWindow()
     if ($hwnd -ne [IntPtr]::Zero) {
-      [uint32]$pid = 0
-      [void][LirFg]::GetWindowThreadProcessId($hwnd, [ref]$pid)
+      [uint32]$fgProcId = 0
+      $fgThreadId = [LirFg]::GetWindowThreadProcessId($hwnd, [ref]$fgProcId)
       $sb = New-Object System.Text.StringBuilder 256
       [void][LirFg]::GetWindowText($hwnd, $sb, 256)
-      $p = Get-Process -Id $pid -ErrorAction SilentlyContinue
+      $p = Get-Process -Id $fgProcId -ErrorAction SilentlyContinue
       if ($p) {
-        $obj = @{ proc = "$($p.ProcessName).exe"; title = $sb.ToString() } | ConvertTo-Json -Compress
+        $isTextInput = $false
+        try {
+          $gti = New-Object LirGuiThreadInfo
+          $gti.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf($gti)
+          if ([LirFg]::GetGUIThreadInfo([uint32]$fgThreadId, [ref]$gti)) {
+            if ($gti.hwndFocus -ne [IntPtr]::Zero) {
+              $cls = New-Object System.Text.StringBuilder 256
+              [void][LirFg]::GetClassName($gti.hwndFocus, $cls, 256)
+              $clsName = $cls.ToString()
+              if ($clsName -match 'EDIT|RichEdit|Scintilla|TEdit|TMemo') { $isTextInput = $true }
+            }
+            if (-not $isTextInput -and $gti.hwndCaret -ne [IntPtr]::Zero) { $isTextInput = $true }
+          }
+        } catch {}
+        if (-not $isTextInput -and $uiaReady) {
+          try {
+            $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+            if ($focused -ne $null) {
+              $ctrlType = $focused.Current.ControlType.ProgrammaticName
+              if ($ctrlType -eq 'ControlType.Edit' -or $focused.Current.IsPassword) {
+                $isTextInput = $true
+              }
+            }
+          } catch {}
+        }
+        $isFullscreen = $false
+        try {
+          $wrect = New-Object LirRect
+          if ([LirFg]::GetWindowRect($hwnd, [ref]$wrect)) {
+            $monitor = [LirFg]::MonitorFromWindow($hwnd, 2)
+            $minfo = New-Object LirMonitorInfo
+            $minfo.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf($minfo)
+            if ([LirFg]::GetMonitorInfo($monitor, [ref]$minfo)) {
+              $dx = [math]::Abs($wrect.left - $minfo.rcMonitor.left) + [math]::Abs($wrect.right - $minfo.rcMonitor.right)
+              $dy = [math]::Abs($wrect.top - $minfo.rcMonitor.top) + [math]::Abs($wrect.bottom - $minfo.rcMonitor.bottom)
+              if ($dx -le 4 -and $dy -le 4) { $isFullscreen = $true }
+            }
+          }
+        } catch {}
+        $obj = @{ proc = "$($p.ProcessName).exe"; title = $sb.ToString(); isTextInput = $isTextInput; isFullscreen = $isFullscreen } | ConvertTo-Json -Compress
         Write-Output $obj
       }
     }
   } catch {}
-  Start-Sleep -Milliseconds 650
+  Start-Sleep -Milliseconds 400
 }
 `;
         try {
@@ -805,8 +1305,10 @@ while ($true) {
                 windowsHide: true,
             });
             fgPsProcess = child;
+            startForegroundWatcherHeartbeat(child);
             let buffer = "";
             child.stdout.on("data", (chunk) => {
+                fgLastEventAt = Date.now();
                 buffer += chunk.toString("utf8");
                 const lines = buffer.split(/\r?\n/);
                 buffer = lines.pop() || "";
@@ -815,12 +1317,27 @@ while ($true) {
                     if (!trimmed) continue;
                     try {
                         const parsed = JSON.parse(trimmed);
-                        evaluateForegroundApp(parsed.proc, parsed.title);
+                        lastForegroundInfo = {
+                            proc: parsed.proc || "",
+                            title: parsed.title || "",
+                            isFullscreen: parsed.isFullscreen === true,
+                        };
+                        evaluateForegroundApp(
+                            parsed.proc,
+                            parsed.title,
+                            parsed.isTextInput === true,
+                        );
                     } catch {}
                 }
             });
+            child.on("error", (err) => {
+                console.warn("Foreground watcher failed:", err);
+                if (fgPsProcess === child) fgPsProcess = null;
+                scheduleForegroundWatcherRestart();
+            });
             child.on("exit", () => {
                 if (fgPsProcess === child) fgPsProcess = null;
+                scheduleForegroundWatcherRestart();
             });
             return;
         } catch (err) {
@@ -948,11 +1465,7 @@ async function scanElectronSystemApps() {
         console.warn("App scan error:", err);
     }
 
-    for (const c of ELECTRON_COMMON_APPS) {
-        put(c);
-    }
-
-    const rank = { running: 0, installed: 1, catalog: 2 };
+    const rank = { running: 0, installed: 1 };
     return Array.from(appMap.values()).sort((a, b) => {
         if (rank[a.source] !== rank[b.source]) return rank[a.source] - rank[b.source];
         return a.name.localeCompare(b.name);
@@ -1240,6 +1753,22 @@ app.whenReady().then(async () => {
         return await scanElectronSystemApps();
     });
 
+    ipcMain.handle("autokeys:setConfig", (_event, cfg) => {
+        // Never leave a target key stuck down across a config change.
+        releaseAutoKeys();
+        autoKeysConfig = {
+            enabled: Boolean(cfg && cfg.enabled),
+            rules: cfg && Array.isArray(cfg.rules) ? cfg.rules : [],
+        };
+        if (autoKeysConfig.enabled) {
+            // Warm up the key sender so the first press does not wait for PowerShell.
+            ensureAutoKeySender();
+        }
+        syncAutoKeyTriggerWatcher();
+        startForegroundWatcherIfNeeded();
+        return true;
+    });
+
     ipcMain.handle("shortcuts:setFilterConfig", (_event, cfg) => {
         if (!cfg || typeof cfg !== "object") return false;
         hotkeyFilterConfig = {
@@ -1252,6 +1781,12 @@ app.whenReady().then(async () => {
             applyEffectiveHotkeyState({ paused: true, reason: "manual" });
         } else if (!hotkeyFilterConfig.enabled) {
             applyEffectiveHotkeyState({ paused: false });
+        } else if (
+            !(hotkeyFilterConfig.allowedApps || []).some((rule) => rule && rule.enabled)
+        ) {
+            // Enabled but nothing whitelisted: pause right away instead of waiting
+            // for the first foreground poll, so the toggle has an immediate effect.
+            applyEffectiveHotkeyState({ paused: true, reason: "allowlist" });
         }
         startForegroundWatcherIfNeeded();
         return true;
@@ -1409,6 +1944,7 @@ app.on("before-quit", (event) => {
 });
 
 app.on("will-quit", () => {
+    isAppQuitting = true;
     flushPersistentStoreSync();
     try {
         session.defaultSession.flushStorageData();
@@ -1416,6 +1952,7 @@ app.on("will-quit", () => {
         // ignore
     }
     stopForegroundWatcher();
+    stopAutoKeySender();
     if (stopElectronLocalApi) {
         void stopElectronLocalApi().catch(() => {});
     }

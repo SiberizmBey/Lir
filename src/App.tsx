@@ -7,11 +7,12 @@ import {
     useRef,
 } from "react";
 import { motion, AnimatePresence, MotionConfig } from "motion/react";
-import { RotateCcw, Heart, Music, Plus, Volume2 } from "lucide-react";
+import { RotateCcw, Heart, Music, Plus, Volume2, X } from "lucide-react";
 import {
     SoundItem,
     SoundSegment,
     SoundCategory,
+    SoundFolder,
     AudioRoutingConfig,
     AppTheme,
     ResolvedTheme,
@@ -23,6 +24,7 @@ import {
     VoicePresetId,
     HotkeyFilterConfig,
     HotkeyFilterStatus,
+    AutoKeysConfig,
     PlaybackTrackInfo,
     RemoteConnectedClient,
     RelayBridgeConfig,
@@ -57,6 +59,7 @@ import { SettingsView } from "./components/SettingsView";
 import { SubtitleTranslatorView } from "./components/SubtitleTranslatorView";
 import { Footer } from "./components/Footer";
 import { KoruBanner } from "./components/KoruBanner";
+import { FolderDrawer } from "./components/FolderDrawer";
 import { VbCableGuardOverlay } from "./components/VbCableGuardOverlay";
 import { SetupWizard } from "./components/SetupWizard";
 import { SpotlightTour } from "./components/SpotlightTour";
@@ -72,6 +75,7 @@ import {
 import { useTranslation } from "./i18n";
 import { getPersistentItem, setPersistentItem } from "./utils/persistentStore";
 import { offloadSoundItem, offloadSoundsArray } from "./utils/audioAssetStorage";
+import { getCategoryLabel } from "./utils/categoryLabel";
 
 const STORAGE_KEY_SOUNDS = "lir_soundboard_sounds_v1";
 const STORAGE_KEY_CONFIG = "lir_soundboard_config_v1";
@@ -79,6 +83,7 @@ const STORAGE_KEY_CONFIG = "lir_soundboard_config_v1";
 const STORAGE_KEY_PLAYBACK_DEFAULT_V2 = "lir_playback_mode_cutoff_default_v1";
 const STORAGE_KEY_VOICE_CHANGER = "lir_voice_changer_v1";
 const STORAGE_KEY_HOTKEY_FILTER = "lir_hotkey_filter_v1";
+const STORAGE_KEY_AUTO_KEYS = "lir_auto_keys_v1";
 const STORAGE_KEY_THEME = "lir_theme_v1";
 const STORAGE_KEY_ACCENT = "lir_accent_color_v1";
 const STORAGE_KEY_UI_STYLE = "lir_ui_style_v1";
@@ -121,7 +126,7 @@ function createDefaultRelayBridgeConfig(): RelayBridgeConfig {
 }
 
 const DEFAULT_HOTKEY_FILTER: HotkeyFilterConfig = {
-    enabled: true,
+    enabled: false,
     manuallyPaused: false,
     pauseInTextInputs: true,
     allowedApps: [],
@@ -167,6 +172,19 @@ const CATEGORIES: SoundCategory[] = [
     "Müzik",
     "Özel",
 ];
+
+const STORAGE_KEY_FOLDERS = "lir_soundboard_folders_v1";
+const STORAGE_KEY_ACTIVE_FOLDER = "lir_soundboard_active_folder_v1";
+const DEFAULT_FOLDER_ID = "folder-default";
+const DEFAULT_SOUND_CATEGORIES: string[] = CATEGORIES.filter(
+    (category) => category !== "Tümü",
+);
+const FALLBACK_FOLDER: SoundFolder = {
+    id: DEFAULT_FOLDER_ID,
+    name: "Genel",
+    categories: [...DEFAULT_SOUND_CATEGORIES],
+    createdAt: 0,
+};
 
 export default function App() {
     const { t, language } = useTranslation();
@@ -368,6 +386,50 @@ export default function App() {
         [],
     );
 
+    const [folders, setFolders] = useState<SoundFolder[]>(() => {
+        try {
+            const saved = getPersistentItem(STORAGE_KEY_FOLDERS);
+            if (saved) {
+                const parsed: unknown = JSON.parse(saved);
+                if (Array.isArray(parsed)) {
+                    const cleaned = parsed
+                        .filter(
+                            (folder): folder is SoundFolder =>
+                                Boolean(folder) &&
+                                typeof folder === "object" &&
+                                typeof (folder as SoundFolder).id === "string" &&
+                                typeof (folder as SoundFolder).name === "string",
+                        )
+                        .map((folder) => ({
+                            ...folder,
+                            categories:
+                                Array.isArray(folder.categories) && folder.categories.length
+                                    ? folder.categories
+                                    : [...DEFAULT_SOUND_CATEGORIES],
+                        }));
+                    if (cleaned.length > 0) return cleaned;
+                }
+            }
+        } catch {
+            // fallback
+        }
+        return [
+            {
+                id: DEFAULT_FOLDER_ID,
+                name: t("soundboard.defaultFolder"),
+                categories: [...DEFAULT_SOUND_CATEGORIES],
+                createdAt: Date.now(),
+            },
+        ];
+    });
+    const [activeFolderId, setActiveFolderId] = useState<string>(() => {
+        try {
+            return getPersistentItem(STORAGE_KEY_ACTIVE_FOLDER) || DEFAULT_FOLDER_ID;
+        } catch {
+            return DEFAULT_FOLDER_ID;
+        }
+    });
+
     const [sounds, setSounds] = useState<SoundItem[]>(() => {
         try {
             const saved = getPersistentItem(STORAGE_KEY_SOUNDS);
@@ -378,14 +440,46 @@ export default function App() {
                         (item): item is SoundItem =>
                             Boolean(item) && typeof item === "object",
                     );
-                    return offloadSoundsArray(cleaned).sounds;
+                    return offloadSoundsArray(cleaned).sounds.map((sound) => ({
+                        ...sound,
+                        folderId: sound.folderId ?? DEFAULT_FOLDER_ID,
+                    }));
                 }
             }
         } catch {
             // fallback
         }
-        return STARTER_SOUNDS;
+        return STARTER_SOUNDS.map((sound) => ({
+            ...sound,
+            folderId: DEFAULT_FOLDER_ID,
+        }));
     });
+
+    const activeFolder = useMemo<SoundFolder>(
+        () =>
+            folders.find((folder) => folder.id === activeFolderId) ??
+            folders[0] ??
+            FALLBACK_FOLDER,
+        [folders, activeFolderId],
+    );
+    const activeFolderSounds = useMemo(
+        () =>
+            activeFolder
+                ? sounds.filter((sound) => sound.folderId === activeFolder.id)
+                : sounds,
+        [sounds, activeFolder],
+    );
+    const folderCounts = useMemo(() => {
+        const counts: Record<string, number> = {};
+        folders.forEach((folder) => {
+            counts[folder.id] = 0;
+        });
+        sounds.forEach((sound) => {
+            if (!sound.folderId) return;
+            counts[sound.folderId] = (counts[sound.folderId] || 0) + 1;
+        });
+        return counts;
+    }, [folders, sounds]);
 
     const [routingConfig, setRoutingConfig] = useState<AudioRoutingConfig>(
         () => {
@@ -466,6 +560,8 @@ export default function App() {
     const [makerInitialSoundId, setMakerInitialSoundId] = useState<string | null>(null);
     const [showOnlyFavorites, setShowOnlyFavorites] = useState(false);
     const [selectedCategory, setSelectedCategory] = useState<SoundCategory>("Tümü");
+    const [isAddingCategory, setIsAddingCategory] = useState(false);
+    const [categoryDraft, setCategoryDraft] = useState("");
     const [searchQuery, setSearchQuery] = useState("");
     const [activePlayingIds, setActivePlayingIds] = useState<string[]>([]);
     const [activePlaybackTracks, setActivePlaybackTracks] = useState<PlaybackTrackInfo[]>([]);
@@ -475,7 +571,7 @@ export default function App() {
             if (saved) {
                 const parsed = JSON.parse(saved) as Partial<HotkeyFilterConfig>;
                 return {
-                    enabled: parsed.enabled ?? true,
+                    enabled: parsed.enabled ?? false,
                     manuallyPaused: parsed.manuallyPaused ?? false,
                     pauseInTextInputs: parsed.pauseInTextInputs ?? true,
                     allowedApps: Array.isArray(parsed.allowedApps) ? parsed.allowedApps : [],
@@ -485,6 +581,26 @@ export default function App() {
             // fallback
         }
         return DEFAULT_HOTKEY_FILTER;
+    });
+    const [autoKeysConfig, setAutoKeysConfig] = useState<AutoKeysConfig>(() => {
+        try {
+            const saved = getPersistentItem(STORAGE_KEY_AUTO_KEYS);
+            if (saved) {
+                const parsed = JSON.parse(saved) as Partial<AutoKeysConfig>;
+                return {
+                    enabled: parsed.enabled ?? false,
+                    rules: Array.isArray(parsed.rules)
+                        ? parsed.rules.map((rule) => ({
+                              ...rule,
+                              triggerHotkey: rule.triggerHotkey ?? "",
+                          }))
+                        : [],
+                };
+            }
+        } catch {
+            // fallback
+        }
+        return { enabled: false, rules: [] };
     });
     const [electronFilterStatus, setElectronFilterStatus] = useState<HotkeyFilterStatus>({
         paused: false,
@@ -696,6 +812,54 @@ export default function App() {
 
     useEffect(() => {
         try {
+            setPersistentItem(STORAGE_KEY_FOLDERS, JSON.stringify(folders));
+        } catch (e) {
+            console.warn("Folders save error:", e);
+        }
+    }, [folders]);
+
+    useEffect(() => {
+        try {
+            setPersistentItem(STORAGE_KEY_ACTIVE_FOLDER, activeFolderId);
+        } catch (e) {
+            console.warn("Active folder save error:", e);
+        }
+    }, [activeFolderId]);
+
+    // Keep stored sounds attached to a folder that still exists (legacy data
+    // has no folderId at all).
+    useEffect(() => {
+        if (!folders.length) return;
+        const validIds = new Set(folders.map((folder) => folder.id));
+        if (!validIds.has(activeFolderId)) {
+            setActiveFolderId(folders[0].id);
+            return;
+        }
+        if (sounds.some((sound) => !sound.folderId || !validIds.has(sound.folderId))) {
+            const fallbackId = validIds.has(DEFAULT_FOLDER_ID)
+                ? DEFAULT_FOLDER_ID
+                : folders[0].id;
+            setSounds((prev) =>
+                prev.map((sound) =>
+                    !sound.folderId || !validIds.has(sound.folderId)
+                        ? { ...sound, folderId: fallbackId }
+                        : sound,
+                ),
+            );
+        }
+    }, [folders, activeFolderId, sounds]);
+
+    useEffect(() => {
+        if (
+            selectedCategory !== "Tümü" &&
+            !activeFolder.categories.includes(selectedCategory)
+        ) {
+            setSelectedCategory("Tümü");
+        }
+    }, [activeFolder, selectedCategory]);
+
+    useEffect(() => {
+        try {
             if (
                 getPersistentItem(STORAGE_KEY_PLAYBACK_DEFAULT_V2) !== "1"
             ) {
@@ -885,6 +1049,21 @@ export default function App() {
     }, [hotkeyFilterConfig, isElectron]);
 
     useEffect(() => {
+        try {
+            setPersistentItem(
+                STORAGE_KEY_AUTO_KEYS,
+                JSON.stringify(autoKeysConfig),
+            );
+        } catch (e) {
+            console.warn("Auto keys save error:", e);
+        }
+        if (isElectron && window.electronAPI?.setAutoKeysConfig) {
+            void window.electronAPI.setAutoKeysConfig(autoKeysConfig);
+        }
+    }, [autoKeysConfig, isElectron]);
+
+
+    useEffect(() => {
         if (!isElectron || !window.electronAPI?.onHotkeyFilterStatus) return;
         const unsub = window.electronAPI.onHotkeyFilterStatus((status) => {
             setElectronFilterStatus(status);
@@ -914,7 +1093,7 @@ export default function App() {
     }, []);
 
     const handlePlaySound = useCallback(
-        (sound: SoundItem) => {
+        (sound: SoundItem, _byHotkey = false) => {
             audioEngine.playSound(
                 sound,
                 routingConfig.masterVolume,
@@ -1090,7 +1269,9 @@ export default function App() {
                 }
             }
 
-            const matchedSound = sounds.find(
+            // Only the selected folder's sounds answer to a hotkey, so the same
+            // key can safely exist in multiple folders.
+            const matchedSound = activeFolderSounds.find(
                 (s) => s.hotkey.trim() !== "" && normalizeHotkey(s.hotkey) === cleanKey,
             );
 
@@ -1103,7 +1284,7 @@ export default function App() {
                 ) {
                     handleStopSound(matchedSound.id);
                 } else {
-                    handlePlaySound(matchedSound);
+                    handlePlaySound(matchedSound, true);
                 }
                 return true;
             }
@@ -1111,7 +1292,7 @@ export default function App() {
             return false;
         },
         [
-            sounds,
+            activeFolderSounds,
             activePlayingIds,
             handlePlaySound,
             handleStopSound,
@@ -1162,12 +1343,20 @@ export default function App() {
                     `voice-preset:${p.id}`,
                 ),
             );
-            sounds.forEach((s) => pushHotkey(s.hotkey, s.id));
+            activeFolderSounds.forEach((s) => pushHotkey(s.hotkey, s.id));
 
             window.electronAPI.registerHotkeys(hotkeyList);
 
             unsubscribeElectron = window.electronAPI.onTriggerHotkey((key) => {
                 if (isHotkeyPausedForModal || hotkeyFilterConfig.manuallyPaused) return;
+                // The main process polls the focused control, so a global shortcut can
+                // still arrive a moment after the user starts typing in Lir.
+                if (
+                    hotkeyFilterConfig.pauseInTextInputs &&
+                    isTextEntryElement(document.activeElement)
+                ) {
+                    return;
+                }
                 handleTriggerByKey(key);
             });
         } else if (isElectron && window.electronAPI && isHotkeyPausedForModal) {
@@ -1199,7 +1388,7 @@ export default function App() {
     }, [
         isElectron,
         isVbCableInstalled,
-        sounds,
+        activeFolderSounds,
         routingConfig.stopAllHotkey,
         voiceChangerConfig.toggleHotkey,
         voiceChangerConfig.presetHotkeys,
@@ -1982,6 +2171,105 @@ export default function App() {
         }
     }, [buildRemoteSnapshot, relayBridgeConfig.roomCode, relayBridgeConfig.deviceName]);
 
+    const handleSelectFolder = useCallback((folderId: string) => {
+        setActiveFolderId(folderId);
+        setSelectedCategory("Tümü");
+    }, []);
+
+    const handleCreateFolder = useCallback(
+        (name: string) => {
+            const trimmed = name.trim();
+            if (!trimmed) return;
+            const folder: SoundFolder = {
+                id: `folder-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                name: trimmed,
+                categories: [...DEFAULT_SOUND_CATEGORIES],
+                createdAt: Date.now(),
+            };
+            setFolders((prev) => [...prev, folder]);
+            setActiveFolderId(folder.id);
+            setSelectedCategory("Tümü");
+            setShowOnlyFavorites(false);
+        },
+        [],
+    );
+
+    const handleRenameFolder = useCallback((folderId: string, name: string) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        setFolders((prev) =>
+            prev.map((folder) =>
+                folder.id === folderId ? { ...folder, name: trimmed } : folder,
+            ),
+        );
+    }, []);
+
+    const handleDeleteFolder = useCallback(
+        (folderId: string) => {
+            const remaining = folders.filter((folder) => folder.id !== folderId);
+            if (remaining.length === 0) return;
+            const fallback = remaining[0];
+            // Sounds are never deleted with the folder; they move to the first folder.
+            setSounds((prev) =>
+                prev.map((sound) =>
+                    sound.folderId === folderId
+                        ? { ...sound, folderId: fallback.id }
+                        : sound,
+                ),
+            );
+            setFolders(remaining);
+            setActiveFolderId((prev) => (prev === folderId ? fallback.id : prev));
+            setSelectedCategory("Tümü");
+        },
+        [folders],
+    );
+
+    const handleAddCategory = useCallback(
+        (name: string) => {
+            const trimmed = name.trim();
+            if (!trimmed) return;
+            setFolders((prev) =>
+                prev.map((folder) => {
+                    if (folder.id !== activeFolder.id) return folder;
+                    const exists = folder.categories.some(
+                        (category) => category.toLowerCase() === trimmed.toLowerCase(),
+                    );
+                    return exists
+                        ? folder
+                        : { ...folder, categories: [...folder.categories, trimmed] };
+                }),
+            );
+        },
+        [activeFolder.id],
+    );
+
+    const handleRemoveCategory = useCallback(
+        (category: string) => {
+            if (activeFolderSounds.some((sound) => sound.category === category)) return;
+            setFolders((prev) =>
+                prev.map((folder) =>
+                    folder.id === activeFolder.id
+                        ? {
+                              ...folder,
+                              categories: folder.categories.filter(
+                                  (item) => item !== category,
+                              ),
+                          }
+                        : folder,
+                ),
+            );
+            setSelectedCategory((prev) => (prev === category ? "Tümü" : prev));
+        },
+        [activeFolder.id, activeFolderSounds],
+    );
+
+    const commitNewCategory = useCallback(() => {
+        const name = categoryDraft.trim();
+        if (name) handleAddCategory(name);
+        setCategoryDraft("");
+        setIsAddingCategory(false);
+    }, [categoryDraft, handleAddCategory]);
+
     const handleDeleteSound = (soundId: string) => {
         audioEngine.stopSound(soundId);
         setSounds((prev) => prev.filter((s) => s.id !== soundId));
@@ -1990,12 +2278,26 @@ export default function App() {
     const handleSaveHotkey = (target: HotkeyTarget, newHotkey: string) => {
         const cleanNew = normalizeHotkey(newHotkey);
 
+        // Only de-duplicate inside the target sound's folder: the same key may be
+        // reused in other folders, where it targets that folder's own sound.
+        const targetFolderId =
+            target.kind === "sound"
+                ? sounds.find((s) => s.id === target.id)?.folderId ?? activeFolder.id
+                : activeFolder.id;
         setSounds((prev) =>
             prev.map((s) => {
                 if (target.kind === "sound" && s.id === target.id) {
                     return { ...s, hotkey: cleanNew };
                 }
-                if (cleanNew && normalizeHotkey(s.hotkey) === cleanNew) {
+                // Voice engine / stop-all bindings are global, so they keep
+                // clearing across every folder; sound bindings stay folder-scoped.
+                const inScope =
+                    target.kind !== "sound" || s.folderId === targetFolderId;
+                if (
+                    cleanNew &&
+                    inScope &&
+                    normalizeHotkey(s.hotkey) === cleanNew
+                ) {
                     return { ...s, hotkey: "" };
                 }
                 return s;
@@ -2040,7 +2342,7 @@ export default function App() {
 
     const existingBindings = useMemo<ExistingHotkeyBinding[]>(() => {
         const list: ExistingHotkeyBinding[] = [];
-        sounds.forEach((s) => {
+        activeFolderSounds.forEach((s) => {
             if (s.hotkey.trim()) {
                 list.push({
                     targetKey: `sound:${s.id}`,
@@ -2074,13 +2376,33 @@ export default function App() {
             });
         }
         return list;
-    }, [sounds, voiceChangerConfig, routingConfig.stopAllHotkey]);
+    }, [activeFolderSounds, voiceChangerConfig, routingConfig.stopAllHotkey]);
 
     const handleAddSound = (
         newSoundData: Omit<SoundItem, "id" | "addedAt">,
     ): SoundItem => {
+        const targetFolder =
+            folders.find((folder) => folder.id === newSoundData.folderId) ??
+            folders.find((folder) => folder.id === activeFolderId) ??
+            folders[0];
+        if (
+            targetFolder &&
+            newSoundData.category &&
+            !targetFolder.categories.includes(newSoundData.category)
+        ) {
+            const folderId = targetFolder.id;
+            const category = newSoundData.category;
+            setFolders((prev) =>
+                prev.map((folder) =>
+                    folder.id === folderId
+                        ? { ...folder, categories: [...folder.categories, category] }
+                        : folder,
+                ),
+            );
+        }
         const draft: SoundItem = {
             ...newSoundData,
+            folderId: targetFolder?.id ?? newSoundData.folderId,
             id: `snd-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
             addedAt: Date.now(),
         };
@@ -2139,7 +2461,23 @@ export default function App() {
 
     const handleConfirmReset = () => {
         audioEngine.stopAll();
-        setSounds(STARTER_SOUNDS);
+        const targetFolder = folders.find((folder) => folder.id === DEFAULT_FOLDER_ID) ?? activeFolder;
+        const missingCategories = DEFAULT_SOUND_CATEGORIES.filter(
+            (category) => !targetFolder.categories.includes(category),
+        );
+        if (missingCategories.length > 0) {
+            setFolders((prev) =>
+                prev.map((folder) =>
+                    folder.id === targetFolder.id
+                        ? {
+                              ...folder,
+                              categories: [...folder.categories, ...missingCategories],
+                          }
+                        : folder,
+                ),
+            );
+        }
+        setSounds(STARTER_SOUNDS.map((sound) => ({ ...sound, folderId: targetFolder.id })));
         setIsResetConfirmOpen(false);
     };
 
@@ -2147,27 +2485,27 @@ export default function App() {
         if (window.electronAPI) {
             const files = await window.electronAPI.openFileDialog();
             if (files && files.length > 0) {
-                const added = files.map((f, i) => ({
-                    id: `snd-${Date.now()}-${i}`,
-                    title: f.name,
-                    hotkey: `F${(sounds.length + i + 1) % 12 || 12}`,
-                    duration: 2.0,
-                    category: "Özel" as SoundCategory,
-                    volume: 1.0,
-                    isFavorite: false,
-                    loop: false,
-                    playMode: "overlap" as const,
-                    dataUrl: f.fileUrl,
-                    addedAt: Date.now(),
-                }));
-                setSounds((prev) => [...added, ...prev]);
+                files.forEach((f, i) => {
+                    handleAddSound({
+                        title: f.name,
+                        hotkey: `F${(activeFolderSounds.length + i + 1) % 12 || 12}`,
+                        duration: 2.0,
+                        category: "Özel" as SoundCategory,
+                        folderId: activeFolder.id,
+                        volume: 1.0,
+                        isFavorite: false,
+                        loop: false,
+                        playMode: "overlap" as const,
+                        dataUrl: f.fileUrl,
+                    });
+                });
                 setIsAddModalOpen(false);
             }
         }
     };
 
     const filteredSounds = useMemo(() => {
-        return sounds.filter((s) => {
+        return activeFolderSounds.filter((s) => {
             if (showOnlyFavorites && !s.isFavorite) {
                 return false;
             }
@@ -2183,11 +2521,11 @@ export default function App() {
             }
             return true;
         });
-    }, [sounds, showOnlyFavorites, selectedCategory, searchQuery]);
+    }, [activeFolderSounds, showOnlyFavorites, selectedCategory, searchQuery]);
 
     const favoriteCount = useMemo(
-        () => sounds.filter((s) => s.isFavorite).length,
-        [sounds],
+        () => activeFolderSounds.filter((s) => s.isFavorite).length,
+        [activeFolderSounds],
     );
 
     return (
@@ -2283,11 +2621,17 @@ export default function App() {
                     />
                 )}
 
-                {/* Content Wrapper */}
-                <div className="relative flex-1 min-h-0 flex flex-col">
-                    {/* Scrollable Content (passes transparently behind floating Header in Gama & Win11) */}
+                {/* Content Wrapper: content + folder drawer column (the drawer never overlays content) */}
+                <div className="relative flex-1 min-h-0 flex">
+                    {/* Scrollable Content (passes transparently behind floating Header in Gama & Win11).
+                        Left gutter is provided by the sidebar column (12px) and the right gutter by the
+                        drawer column, so content-to-chrome gaps stay identical on both sides. */}
                     <main
-                        className={`flex-1 overflow-y-auto px-4 sm:px-6 flex flex-col gap-8 pb-20 ${
+                        className={`flex-1 min-w-0 overflow-y-auto flex flex-col gap-8 pb-20 ${
+                            uiStyle === "win10" ? "pl-5" : "pl-0"
+                        } ${
+                            currentTab === "soundboard" ? "pr-0" : "pr-4 sm:pr-6"
+                        } ${
                             uiStyle === "win10" ? "pt-5" : "pt-[76px]"
                         }`}
                     >
@@ -2363,7 +2707,7 @@ export default function App() {
                                                                 : "bg-[var(--bg-inner)] text-[var(--text-muted)]"
                                                         }`}
                                                     >
-                                                        {sounds.length}
+                                                        {activeFolderSounds.length}
                                                     </span>
                                                 </button>
 
@@ -2434,11 +2778,22 @@ export default function App() {
 
                                     {/* Category Filter Pills */}
                                     <div className="flex flex-wrap items-center gap-1.5">
-                                        {CATEGORIES.map((category) => {
-                                            const isActive = selectedCategory === category;
-                                            return (
+                                        {(["Tümü", ...activeFolder.categories] as string[]).map(
+                                            (category) => {
+                                                const isActive = selectedCategory === category;
+                                                const categorySoundCount =
+                                                    category === "Tümü"
+                                                        ? activeFolderSounds.length
+                                                        : activeFolderSounds.filter(
+                                                              (sound) =>
+                                                                  sound.category === category,
+                                                          ).length;
+                                                return (
+                                                    <div
+                                                        key={category}
+                                                        className="relative group/cat"
+                                                    >
                                                 <motion.button
-                                                    key={category}
                                                     type="button"
                                                     whileHover={{ y: -1 }}
                                                     whileTap={{ scale: 0.95 }}
@@ -2460,17 +2815,93 @@ export default function App() {
                                                             className="absolute inset-0 ui-control bg-[var(--accent-subtle)]"
                                                         />
                                                     )}
-                                                    <span className="relative z-10">{t(`categories.${category}`) || category}</span>
+                                                    <span className="relative z-10">
+                                                        {getCategoryLabel(t, category)}
+                                                    </span>
                                                 </motion.button>
-                                            );
-                                        })}
+                                                {category !== "Tümü" && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleRemoveCategory(category)}
+                                                        disabled={categorySoundCount > 0}
+                                                        title={
+                                                            categorySoundCount > 0
+                                                                ? t("soundboard.categoryHasSounds")
+                                                                : t("soundboard.removeCategory")
+                                                        }
+                                                        aria-label={t("soundboard.removeCategory")}
+                                                        className={`absolute -top-1.5 -right-1.5 z-20 flex h-4 w-4 items-center justify-center rounded-full border opacity-0 transition-all group-hover/cat:opacity-100 focus-visible:opacity-100 ${
+                                                            categorySoundCount > 0
+                                                                ? "cursor-not-allowed border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-muted)]"
+                                                                : "cursor-pointer border-[var(--border-card)] bg-[var(--bg-island)] text-[var(--text-secondary)] hover:border-rose-500/60 hover:text-rose-400"
+                                                        }`}
+                                                    >
+                                                        <X className="w-2.5 h-2.5" />
+                                                    </button>
+                                                )}
+                                                    </div>
+                                                );
+                                            },
+                                        )}
+
+                                        <AnimatePresence initial={false} mode="popLayout">
+                                            {isAddingCategory ? (
+                                                <motion.div
+                                                    key="category-create-input"
+                                                    layout
+                                                    initial={{ opacity: 0, scale: 0.9, y: 4 }}
+                                                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                                                    exit={{ opacity: 0, scale: 0.9 }}
+                                                    transition={{
+                                                        type: "spring",
+                                                        stiffness: 420,
+                                                        damping: 30,
+                                                    }}
+                                                    className="flex items-center gap-1.5 px-3 py-1.5 ui-control border border-dashed border-[var(--accent-border)] bg-[var(--bg-inner)]"
+                                                >
+                                                    <input
+                                                        autoFocus
+                                                        value={categoryDraft}
+                                                        onChange={(event) =>
+                                                            setCategoryDraft(event.target.value)
+                                                        }
+                                                        onKeyDown={(event) => {
+                                                            if (event.key === "Enter") {
+                                                                commitNewCategory();
+                                                            } else if (event.key === "Escape") {
+                                                                setIsAddingCategory(false);
+                                                                setCategoryDraft("");
+                                                            }
+                                                        }}
+                                                        onBlur={commitNewCategory}
+                                                        placeholder={t(
+                                                            "soundboard.categoryNamePlaceholder",
+                                                        )}
+                                                        className="w-28 bg-transparent text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none"
+                                                    />
+                                                </motion.div>
+                                            ) : (
+                                                <motion.button
+                                                    key="category-create-button"
+                                                    layout
+                                                    type="button"
+                                                    whileHover={{ y: -1 }}
+                                                    whileTap={{ scale: 0.95 }}
+                                                    onClick={() => setIsAddingCategory(true)}
+                                                    className="flex items-center gap-1 px-3 py-1.5 ui-control border border-dashed border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--accent-text)] cursor-pointer"
+                                                >
+                                                    <Plus className="w-3 h-3" />
+                                                    <span>{t("soundboard.addCategory")}</span>
+                                                </motion.button>
+                                            )}
+                                        </AnimatePresence>
                                     </div>
 
                                     {/* Sound Cards Grid */}
                                     {filteredSounds.length > 0 ? (
                                         <motion.div
                                             layout
-                                            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3.5"
+                                            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3.5 [&>*]:min-w-0"
                                         >
                                             <AnimatePresence mode="popLayout">
                                                 {filteredSounds.map((sound) => (
@@ -2586,7 +3017,8 @@ export default function App() {
 
                             {currentTab === "hotkeys" && (
                                 <HotkeysView
-                                    sounds={sounds}
+                                    sounds={activeFolderSounds}
+                                    folderName={activeFolder.name}
                                     voiceChangerConfig={voiceChangerConfig}
                                     stopAllHotkey={routingConfig.stopAllHotkey}
                                     onOpenHotkeyModal={(sound) =>
@@ -2714,6 +3146,8 @@ export default function App() {
                                         onAppearanceChange={handleAppearanceChange}
                                         hotkeyFilterConfig={hotkeyFilterConfig}
                                         onHotkeyFilterConfigChange={setHotkeyFilterConfig}
+                                        autoKeysConfig={autoKeysConfig}
+                                        onAutoKeysConfigChange={setAutoKeysConfig}
                                         hotkeyFilterStatus={electronFilterStatus}
                                         remoteHostConnected={remoteHostConnected}
                                         remoteClients={remoteClients}
@@ -2732,6 +3166,19 @@ export default function App() {
                         </motion.div>
                     </AnimatePresence>
                     </main>
+
+                    {currentTab === "soundboard" && (
+                        <FolderDrawer
+                            folders={folders}
+                            activeFolderId={activeFolder.id}
+                            counts={folderCounts}
+                            onSelect={handleSelectFolder}
+                            onCreate={handleCreateFolder}
+                            onRename={handleRenameFolder}
+                            onDelete={handleDeleteFolder}
+                            floatingHeader={uiStyle !== "win10"}
+                        />
+                    )}
 
                     {/* Floating Hotkey Indicator */}
                     <AnimatePresence>
@@ -2776,7 +3223,7 @@ export default function App() {
                     </AnimatePresence>
 
                     {/* Bottom-Right Floating Utility Island */}
-                    <div className="pointer-events-none absolute bottom-3 right-4 sm:right-6 z-30">
+                    <div className="pointer-events-none absolute bottom-3 right-4 sm:right-6 z-50">
                         <BottomUtilityBar
                             currentTab={currentTab}
                             onTabChange={setCurrentTab}
@@ -2822,7 +3269,9 @@ export default function App() {
                         onAddSound={handleAddSound}
                         isElectron={isElectron}
                         onOpenElectronFilePicker={handleOpenElectronFilePicker}
-                        existingSoundCount={sounds.length}
+                        existingSoundCount={activeFolderSounds.length}
+                        categoryOptions={activeFolder.categories}
+                        folderId={activeFolder.id}
                     />
                 )}
             </AnimatePresence>

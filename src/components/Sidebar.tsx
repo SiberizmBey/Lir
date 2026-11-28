@@ -107,8 +107,8 @@ export function Sidebar({
     const asideClass = isWin10
         ? "relative w-16 h-screen shrink-0 p-0 flex flex-col justify-between items-stretch select-none z-40 overflow-visible bg-[var(--bg-island)] border-r border-[var(--border-subtle)] rounded-none"
         : isWin11
-          ? "relative w-[74px] h-screen shrink-0 py-2.5 pl-2.5 pr-1 flex flex-col justify-between items-start select-none z-40 overflow-visible bg-transparent pointer-events-none"
-          : "relative w-[78px] h-screen shrink-0 py-3 pl-3 pr-1 flex flex-col justify-between items-start select-none z-40 overflow-visible bg-transparent pointer-events-none";
+          ? "relative w-[76px] h-screen shrink-0 py-2.5 pl-2.5 pr-0 flex flex-col justify-between items-start select-none z-40 overflow-visible bg-transparent pointer-events-none"
+          : "relative w-20 h-screen shrink-0 py-3 pl-3 pr-0 flex flex-col justify-between items-start select-none z-40 overflow-visible bg-transparent pointer-events-none";
 
     // Top, middle, and bottom capsules keep IDENTICAL border-radius open and closed:
     // Gama = rounded-[28px] (exact 56px circle/pill when collapsed, identical 28px when expanded)

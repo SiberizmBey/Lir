@@ -476,23 +476,85 @@ html[data-theme="light"] .bg-rose-600 .text-white {
   app-region: no-drag;
 }
 
-/* Custom scrollbars */
+/* Windows 11 setup-style animated spotlight, used as the background of the
+   update notification. Parent must clip it (overflow-hidden). */
+.spotlight-field {
+  position: absolute;
+  inset: -120%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(var(--accent-rgb), 0.55) 58deg,
+    transparent 124deg,
+    rgba(var(--accent-rgb), 0.3) 196deg,
+    transparent 258deg,
+    rgba(var(--accent-rgb), 0.45) 320deg,
+    transparent 360deg
+  );
+  filter: blur(16px) saturate(1.2);
+  opacity: 0.5;
+  pointer-events: none;
+  animation: spotlight-orbit 14s linear infinite;
+}
+
+.spotlight-field::after {
+  content: "";
+  position: absolute;
+  inset: 26%;
+  background: radial-gradient(
+    circle at 32% 42%,
+    rgba(var(--accent-rgb), 0.85) 0%,
+    rgba(var(--accent-rgb), 0.28) 42%,
+    transparent 68%
+  );
+  animation: spotlight-drift 9s ease-in-out infinite alternate;
+}
+
+@keyframes spotlight-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes spotlight-drift {
+  from {
+    transform: translate3d(-14%, -10%, 0) scale(0.85);
+    opacity: 0.45;
+  }
+  to {
+    transform: translate3d(16%, 12%, 0) scale(1.4);
+    opacity: 0.95;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spotlight-field,
+  .spotlight-field::after {
+    animation: none;
+  }
+}
+
+/* Scrollbars are hidden everywhere; wheel / trackpad / keyboard scrolling
+   keeps working, there is just no visible bar drawn on top of the UI. */
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 0;
+  height: 0;
+  display: none;
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb);
-  border-radius: var(--radius-control);
-}
-
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-thumb,
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-thumb-hover);
+  background: transparent;
+  border: 0;
 }
 
 /* Range input styling */

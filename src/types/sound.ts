@@ -1,4 +1,20 @@
-export type SoundCategory = 'Tümü' | 'Meme & Eğlence' | 'Oyun SFX' | 'Reaksiyon' | 'Anime & Dizi' | 'Müzik' | 'Özel';
+// Built-in categories keep autocomplete; folders may add their own custom names.
+export type SoundCategory =
+  | 'Tümü'
+  | 'Meme & Eğlence'
+  | 'Oyun SFX'
+  | 'Reaksiyon'
+  | 'Anime & Dizi'
+  | 'Müzik'
+  | 'Özel'
+  | (string & {});
+
+export interface SoundFolder {
+  id: string;
+  name: string;
+  categories: string[];
+  createdAt: number;
+}
 export type ResolvedTheme = 'amoled' | 'dark' | 'light';
 export type AppTheme = 'system' | ResolvedTheme;
 export type UIStyle = 'gama' | 'win11' | 'win10';
@@ -27,6 +43,7 @@ export interface SoundItem {
   hotkey: string; // e.g. 'F1', 'F2', 'NUMPAD 1', 'CTRL+1'
   duration: number; // in seconds
   category: SoundCategory;
+  folderId?: string; // soundboard folder this sound belongs to
   volume: number; // 0 to 1
   isFavorite: boolean;
   loop: boolean;
@@ -152,6 +169,33 @@ export interface HotkeyFilterConfig {
   pausedApps?: AppPauseRule[];
 }
 
+export type AutoKeyPressMode = 'hold' | 'tap';
+export type AutoKeyCondition = 'always' | 'fullscreen' | 'app-foreground';
+
+export interface AutoKeyRule {
+  id: string;
+  name: string;
+  triggerHotkey: string; // the key you press to run the macro, e.g. 'F1'
+  hotkey: string; // key(s) Lir sends, e.g. 'V' or 'CTRL+M'
+  enabled: boolean;
+  mode: AutoKeyPressMode; // hold: held while the trigger is held / tap: one press-release
+  onlyByHotkey: boolean; // legacy field kept for stored rules
+  condition: AutoKeyCondition;
+  apps: string[]; // process names used by the 'app-foreground' condition
+  addedAt: number;
+}
+
+export interface AutoKeysConfig {
+  enabled: boolean;
+  rules: AutoKeyRule[];
+}
+
+export interface AutoKeyApplyResult {
+  supported: boolean;
+  pressed: string[];
+  skipped?: 'disabled' | 'unsupported' | 'no-match' | 'invalid-key';
+}
+
 export interface InstalledAppInfo {
   name: string;
   processName: string;
@@ -162,7 +206,7 @@ export interface InstalledAppInfo {
 
 export interface HotkeyFilterStatus {
   paused: boolean;
-  reason?: 'manual' | 'app' | 'modal' | 'input';
+  reason?: 'manual' | 'app' | 'modal' | 'input' | 'allowlist';
   activeProcess?: string;
   activeTitle?: string;
   matchedRuleName?: string;
@@ -242,6 +286,7 @@ export interface ElectronAPI {
   onTriggerHotkey: (callback: (key: string) => void) => () => void;
   getInstalledApps?: () => Promise<InstalledAppInfo[]>;
   setHotkeyFilterConfig?: (config: HotkeyFilterConfig) => Promise<boolean>;
+  setAutoKeysConfig?: (config: AutoKeysConfig) => Promise<boolean>;
   onHotkeyFilterStatus?: (callback: (status: HotkeyFilterStatus) => void) => () => void;
   minimizeWindow: () => void;
   maximizeWindow: () => void;

@@ -31,12 +31,16 @@ import {
     Link2,
     Compass,
     Wand2,
+    Zap,
+    Keyboard,
 } from "lucide-react";
 import { useTranslation } from "../i18n";
 import {
     AudioRoutingConfig,
     AppearanceSettings,
     AppTheme,
+    AutoKeyRule,
+    AutoKeysConfig,
     UIStyle,
     DiscordStatus,
     HotkeyFilterConfig,
@@ -74,6 +78,8 @@ interface SettingsViewProps {
     hotkeyFilterConfig: HotkeyFilterConfig;
     onHotkeyFilterConfigChange: (config: HotkeyFilterConfig) => void;
     hotkeyFilterStatus: HotkeyFilterStatus;
+    autoKeysConfig: AutoKeysConfig;
+    onAutoKeysConfigChange: (config: AutoKeysConfig) => void;
     remoteHostConnected: boolean;
     remoteClients: RemoteConnectedClient[];
     relayBridgeConfig: RelayBridgeConfig;
@@ -168,6 +174,8 @@ export function SettingsView({
     hotkeyFilterConfig,
     onHotkeyFilterConfigChange,
     hotkeyFilterStatus,
+    autoKeysConfig,
+    onAutoKeysConfigChange,
     remoteHostConnected,
     remoteClients,
     relayBridgeConfig,
@@ -184,6 +192,18 @@ export function SettingsView({
     } | null>(null);
     const [isPreparingBackground, setIsPreparingBackground] = useState(false);
     const [isCapturingStopHotkey, setIsCapturingStopHotkey] = useState(false);
+
+    // Settings tabs
+    const [activeSettingsTab, setActiveSettingsTab] = useState<
+        "general" | "theme" | "other"
+    >("general");
+
+    // Auto keys states
+    const [capturingAutoKeyId, setCapturingAutoKeyId] = useState<string | null>(null);
+    const [capturingAutoKeyField, setCapturingAutoKeyField] = useState<
+        "trigger" | "target"
+    >("trigger");
+    const [autoKeyAppDrafts, setAutoKeyAppDrafts] = useState<Record<string, string>>({});
 
     // Hotkey App Filter states
     const [isAppsModalOpen, setIsAppsModalOpen] = useState(false);
@@ -272,6 +292,109 @@ export function SettingsView({
     const handleOpenAppsModal = () => {
         setIsAppsModalOpen(true);
         void loadSystemApps();
+    };
+
+    const autoKeysSupported =
+        isElectron && window.electronAPI?.getPlatform?.() === "win32";
+
+    const updateAutoKeyRule = (ruleId: string, patch: Partial<AutoKeyRule>) => {
+        onAutoKeysConfigChange({
+            ...autoKeysConfig,
+            rules: autoKeysConfig.rules.map((rule) =>
+                rule.id === ruleId ? { ...rule, ...patch } : rule,
+            ),
+        });
+    };
+
+    const beginAutoKeyCapture = (
+        ruleId: string,
+        field: "trigger" | "target",
+    ) => {
+        setIsCapturingStopHotkey(false);
+        void onStopAllHotkeyCaptureChange(true)
+            .then(() => {
+                setCapturingAutoKeyId(ruleId);
+                setCapturingAutoKeyField(field);
+            })
+            .catch(() =>
+                setFeedbackMessage({
+                    type: "error",
+                    text: t("settings.errorHotkeyCapture"),
+                }),
+            );
+    };
+
+    useEffect(() => {
+        if (!capturingAutoKeyId) return;
+
+        const handleAutoKeyCapture = (event: KeyboardEvent) => {
+            event.preventDefault();
+            event.stopPropagation();
+
+            const hotkey = extractHotkeyFromKeyboardEvent(event);
+            if (!hotkey) return;
+
+            updateAutoKeyRule(
+                capturingAutoKeyId,
+                capturingAutoKeyField === "trigger"
+                    ? { triggerHotkey: hotkey }
+                    : { hotkey },
+            );
+            setCapturingAutoKeyId(null);
+            setCapturingAutoKeyField("trigger");
+            void onStopAllHotkeyCaptureChange(false);
+        };
+
+        window.addEventListener("keydown", handleAutoKeyCapture, true);
+        return () => {
+            window.removeEventListener("keydown", handleAutoKeyCapture, true);
+        };
+    }, [
+        capturingAutoKeyId,
+        capturingAutoKeyField,
+        autoKeysConfig,
+        onAutoKeysConfigChange,
+        onStopAllHotkeyCaptureChange,
+    ]);
+
+    const handleAddAutoKeyRule = () => {
+        const rule: AutoKeyRule = {
+            id: `autokey-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: t("autoKeys.defaultName", {
+                count: autoKeysConfig.rules.length + 1,
+            }),
+            triggerHotkey: "",
+            hotkey: "",
+            enabled: true,
+            mode: "hold",
+            onlyByHotkey: false,
+            condition: "always",
+            apps: [],
+            addedAt: Date.now(),
+        };
+        onAutoKeysConfigChange({
+            ...autoKeysConfig,
+            rules: [...autoKeysConfig.rules, rule],
+        });
+    };
+
+    const handleRemoveAutoKeyRule = (ruleId: string) => {
+        onAutoKeysConfigChange({
+            ...autoKeysConfig,
+            rules: autoKeysConfig.rules.filter((rule) => rule.id !== ruleId),
+        });
+    };
+
+    const handleAddAutoKeyApp = (rule: AutoKeyRule) => {
+        const draft = (autoKeyAppDrafts[rule.id] || "").trim();
+        if (!draft) return;
+        const exists = rule.apps.some(
+            (app) => app.toLowerCase() === draft.toLowerCase(),
+        );
+        if (!exists) {
+            updateAutoKeyRule(rule.id, { apps: [...rule.apps, draft] });
+        }
+        setAutoKeyAppDrafts((prev) => ({ ...prev, [rule.id]: "" }));
     };
 
     const handleAddAppRule = (
@@ -455,6 +578,37 @@ export function SettingsView({
                 )}
             </AnimatePresence>
 
+            {/* Settings Tabs */}
+            <div className="inline-flex flex-wrap items-center p-1 ui-control bg-[var(--bg-inner)] border border-[var(--border-subtle)] gap-1 self-start">
+                {(
+                    [
+                        { id: "general", label: t("settings.tabGeneral"), icon: Sliders },
+                        { id: "theme", label: t("settings.tabTheme"), icon: Palette },
+                        { id: "other", label: t("settings.tabOther"), icon: Settings },
+                    ] as const
+                ).map((tab) => {
+                    const isActive = activeSettingsTab === tab.id;
+                    const Icon = tab.icon;
+                    return (
+                        <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setActiveSettingsTab(tab.id)}
+                            className={`flex items-center gap-2 px-3.5 py-1.5 ui-control text-xs font-semibold transition-colors cursor-pointer ${
+                                isActive
+                                    ? "btn-accent"
+                                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            }`}
+                        >
+                            <Icon className="w-3.5 h-3.5" />
+                            <span>{tab.label}</span>
+                        </button>
+                    );
+                })}
+            </div>
+
+            {activeSettingsTab === "other" && (
+                <>
             {/* 0. LANGUAGE SELECTION */}
             <motion.section
                 {...sectionTransition(0.01)}
@@ -573,7 +727,11 @@ export function SettingsView({
                     </motion.button>
                 </div>
             </motion.section>
+                </>
+            )}
 
+            {activeSettingsTab === "theme" && (
+                <>
             {/* 1. DESIGN LANGUAGE & UI THEME */}
             <motion.section
                 {...sectionTransition(0.02)}
@@ -981,8 +1139,12 @@ export function SettingsView({
                     </AnimatePresence>
                 </div>
             </motion.section>
+                </>
+            )}
 
-            {/* 3. GENERAL SOUNDPAD AUDIO SETTINGS */}
+            {activeSettingsTab === "general" && (
+                <>
+            {/* 3. GENERAL LIR AUDIO SETTINGS */}
             <motion.section
                 {...sectionTransition(0.1)}
                 className="app-card ui-card border border-[var(--border-card)] p-5 sm:p-6 flex flex-col gap-5"
@@ -1161,6 +1323,440 @@ export function SettingsView({
                 </div>
             </motion.section>
 
+            {/* 3.5 AUTO KEYS (Soundpad-style automatic key presses) */}
+            <motion.section
+                {...sectionTransition(0.12)}
+                className="app-card ui-card border border-[var(--border-card)] p-5 sm:p-6 flex flex-col gap-5"
+            >
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
+                    <div className="flex items-center gap-2.5">
+                        <Zap className="w-4 h-4 text-[var(--accent-text)]" />
+                        <div>
+                            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                                {t("autoKeys.title")}
+                            </h2>
+                            <p className="text-xs text-[var(--text-secondary)] mt-0.5 max-w-xl">
+                                {t("autoKeys.desc")}
+                            </p>
+                        </div>
+                    </div>
+
+                    <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        onClick={handleAddAutoKeyRule}
+                        disabled={!autoKeysConfig.enabled || !autoKeysSupported}
+                        className="btn-accent flex items-center gap-1.5 px-3.5 py-2 ui-control text-xs font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+                    >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{t("autoKeys.addBtn")}</span>
+                    </motion.button>
+                </div>
+
+                {!autoKeysSupported && (
+                    <p className="text-[11px] font-medium text-amber-400">
+                        {t("autoKeys.windowsOnly")}
+                    </p>
+                )}
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 ui-inner bg-[var(--bg-inner)] border border-[var(--border-subtle)]">
+                    <div>
+                        <p className="text-xs font-semibold text-[var(--text-primary)]">
+                            {t("autoKeys.enableTitle")}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                            {t("autoKeys.enableDesc")}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        role="switch"
+                        aria-checked={autoKeysConfig.enabled}
+                        aria-label={t("autoKeys.enableTitle")}
+                        disabled={!autoKeysSupported}
+                        onClick={() =>
+                            onAutoKeysConfigChange({
+                                ...autoKeysConfig,
+                                enabled: !autoKeysConfig.enabled,
+                            })
+                        }
+                        className={`relative h-6 w-11 p-0.5 flex items-center ui-control transition-colors disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer shrink-0 ${
+                            autoKeysConfig.enabled
+                                ? "bg-[var(--accent)] justify-end"
+                                : "bg-zinc-700 justify-start"
+                        }`}
+                    >
+                        <motion.span
+                            layout
+                            transition={{
+                                type: "spring",
+                                stiffness: 500,
+                                damping: 32,
+                            }}
+                            className="h-5 w-5 ui-control bg-white"
+                        />
+                    </button>
+                </div>
+
+                {autoKeysConfig.rules.length === 0 ? (
+                    <div className="p-5 ui-inner bg-[var(--bg-inner)] border border-dashed border-[var(--border-subtle)] text-center">
+                        <Keyboard className="w-5 h-5 mx-auto text-[var(--text-muted)]" />
+                        <p className="mt-2 text-xs font-semibold text-[var(--text-primary)]">
+                            {t("autoKeys.emptyTitle")}
+                        </p>
+                        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                            {t("autoKeys.emptyDesc")}
+                        </p>
+                    </div>
+                ) : (
+                    <div className="flex flex-col gap-3">
+                        {autoKeysConfig.rules.map((rule) => {
+                            const isCapturing = capturingAutoKeyId === rule.id;
+                            return (
+                                <div
+                                    key={rule.id}
+                                    className={`p-4 ui-inner border bg-[var(--bg-inner)] flex flex-col gap-3 transition-opacity ${
+                                        rule.enabled
+                                            ? "border-[var(--border-subtle)]"
+                                            : "border-[var(--border-subtle)] opacity-60"
+                                    }`}
+                                >
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <button
+                                            type="button"
+                                            role="switch"
+                                            aria-checked={rule.enabled}
+                                            aria-label={rule.name}
+                                            onClick={() =>
+                                                updateAutoKeyRule(rule.id, {
+                                                    enabled: !rule.enabled,
+                                                })
+                                            }
+                                            className={`relative h-5 w-9 p-0.5 flex items-center ui-control transition-colors cursor-pointer shrink-0 ${
+                                                rule.enabled
+                                                    ? "bg-[var(--accent)] justify-end"
+                                                    : "bg-zinc-700 justify-start"
+                                            }`}
+                                        >
+                                            <motion.span
+                                                layout
+                                                transition={{
+                                                    type: "spring",
+                                                    stiffness: 500,
+                                                    damping: 32,
+                                                }}
+                                                className="h-4 w-4 ui-control bg-white"
+                                            />
+                                        </button>
+
+                                        <input
+                                            type="text"
+                                            value={rule.name}
+                                            onChange={(event) =>
+                                                updateAutoKeyRule(rule.id, {
+                                                    name: event.target.value,
+                                                })
+                                            }
+                                            placeholder={t("autoKeys.namePlaceholder")}
+                                            className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none border-b border-transparent focus:border-[var(--accent-border)] py-1"
+                                        />
+
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                            <div className="flex flex-col gap-0.5">
+                                                <span className="text-[9px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                                    {t("autoKeys.triggerKeyLabel")}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        beginAutoKeyCapture(
+                                                            rule.id,
+                                                            "trigger",
+                                                        )
+                                                    }
+                                                    className={`min-w-[86px] px-2.5 py-1.5 ui-control text-xs font-mono font-semibold border transition-colors cursor-pointer ${
+                                                        isCapturing &&
+                                                        capturingAutoKeyField ===
+                                                            "trigger"
+                                                            ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]"
+                                                            : rule.triggerHotkey
+                                                              ? "bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-border)]"
+                                                              : "bg-[var(--bg-card)] border-dashed border-[var(--border-input)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                                    }`}
+                                                >
+                                                    {isCapturing &&
+                                                    capturingAutoKeyField ===
+                                                        "trigger"
+                                                        ? t(
+                                                              "autoKeys.capturing",
+                                                          )
+                                                        : rule.triggerHotkey ||
+                                                          t(
+                                                              "autoKeys.assignKey",
+                                                          )}
+                                                </button>
+                                            </div>
+
+                                            <span className="mt-3 text-[11px] text-[var(--text-muted)]">
+                                                →
+                                            </span>
+
+                                            <div className="flex flex-col gap-0.5">
+                                                <span className="text-[9px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                                    {t("autoKeys.targetKeyLabel")}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        beginAutoKeyCapture(
+                                                            rule.id,
+                                                            "target",
+                                                        )
+                                                    }
+                                                    className={`min-w-[86px] px-2.5 py-1.5 ui-control text-xs font-mono font-semibold border transition-colors cursor-pointer ${
+                                                        isCapturing &&
+                                                        capturingAutoKeyField ===
+                                                            "target"
+                                                            ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]"
+                                                            : rule.hotkey
+                                                              ? "bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-border)]"
+                                                              : "bg-[var(--bg-card)] border-dashed border-[var(--border-input)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                                    }`}
+                                                >
+                                                    {isCapturing &&
+                                                    capturingAutoKeyField ===
+                                                        "target"
+                                                        ? t(
+                                                              "autoKeys.capturing",
+                                                          )
+                                                        : rule.hotkey ||
+                                                          t(
+                                                              "autoKeys.assignKey",
+                                                          )}
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                handleRemoveAutoKeyRule(rule.id)
+                                            }
+                                            title={t("autoKeys.remove")}
+                                            aria-label={t("autoKeys.remove")}
+                                            className="p-1.5 ui-control text-[var(--text-secondary)] hover:bg-rose-500/10 hover:text-rose-400 transition-colors cursor-pointer shrink-0"
+                                        >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div>
+                                            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                                                {t("autoKeys.modeTitle")}
+                                            </p>
+                                            <div className="flex items-center gap-1.5">
+                                                {(
+                                                    ["hold", "tap"] as const
+                                                ).map((mode) => (
+                                                    <button
+                                                        key={mode}
+                                                        type="button"
+                                                        onClick={() =>
+                                                            updateAutoKeyRule(
+                                                                rule.id,
+                                                                { mode },
+                                                            )
+                                                        }
+                                                        className={`px-3 py-1.5 ui-control text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                                            rule.mode === mode
+                                                                ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]"
+                                                                : "bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                                        }`}
+                                                    >
+                                                        {t(
+                                                            `autoKeys.mode_${mode}`,
+                                                        )}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                            <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                                                {t(`autoKeys.modeDesc_${rule.mode}`)}
+                                            </p>
+                                        </div>
+
+                                        <div>
+                                            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                                                {t("autoKeys.conditionTitle")}
+                                            </p>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                {(
+                                                    [
+                                                        "always",
+                                                        "fullscreen",
+                                                        "app-foreground",
+                                                    ] as const
+                                                ).map((condition) => (
+                                                    <button
+                                                        key={condition}
+                                                        type="button"
+                                                        onClick={() =>
+                                                            updateAutoKeyRule(
+                                                                rule.id,
+                                                                { condition },
+                                                            )
+                                                        }
+                                                        className={`px-3 py-1.5 ui-control text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                                            rule.condition === condition
+                                                                ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]"
+                                                                : "bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                                        }`}
+                                                    >
+                                                        {t(
+                                                            `autoKeys.condition_${condition}`,
+                                                        )}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {rule.condition === "app-foreground" && (
+                                        <div className="flex flex-col gap-2 p-3 ui-inner bg-[var(--bg-card)] border border-[var(--border-subtle)]">
+                                            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                                {t("autoKeys.appsTitle")}
+                                            </p>
+                                            {rule.apps.length === 0 ? (
+                                                <p className="text-[11px] text-[var(--text-muted)]">
+                                                    {t("autoKeys.appsEmpty")}
+                                                </p>
+                                            ) : (
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    {rule.apps.map((app) => (
+                                                        <span
+                                                            key={app}
+                                                            className="inline-flex items-center gap-1.5 px-2 py-0.5 ui-control bg-[var(--bg-inner)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-secondary)]"
+                                                        >
+                                                            {app}
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    updateAutoKeyRule(
+                                                                        rule.id,
+                                                                        {
+                                                                            apps: rule.apps.filter(
+                                                                                (
+                                                                                    item,
+                                                                                ) =>
+                                                                                    item !==
+                                                                                    app,
+                                                                            ),
+                                                                        },
+                                                                    )
+                                                                }
+                                                                className="text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                                                                aria-label={app}
+                                                            >
+                                                                <X className="w-3 h-3" />
+                                                            </button>
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            )}
+                                            <div className="flex items-center gap-2">
+                                                <input
+                                                    type="text"
+                                                    value={
+                                                        autoKeyAppDrafts[
+                                                            rule.id
+                                                        ] ?? ""
+                                                    }
+                                                    onChange={(event) =>
+                                                        setAutoKeyAppDrafts(
+                                                            (prev) => ({
+                                                                ...prev,
+                                                                [rule.id]:
+                                                                    event.target
+                                                                        .value,
+                                                            }),
+                                                        )
+                                                    }
+                                                    onKeyDown={(event) => {
+                                                        if (
+                                                            event.key ===
+                                                            "Enter"
+                                                        ) {
+                                                            event.preventDefault();
+                                                            handleAddAutoKeyApp(
+                                                                rule,
+                                                            );
+                                                        }
+                                                    }}
+                                                    placeholder={t(
+                                                        "autoKeys.appsPlaceholder",
+                                                    )}
+                                                    className="min-w-0 flex-1 px-2.5 py-1.5 ui-input border border-[var(--border-input)] bg-[var(--bg-input)] text-[11px] font-mono text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-border)]"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        handleAddAutoKeyApp(rule)
+                                                    }
+                                                    className="px-3 py-1.5 ui-control bg-[var(--bg-inner)] border border-[var(--border-subtle)] hover:border-[var(--accent-border)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--accent-text)] transition-colors cursor-pointer shrink-0"
+                                                >
+                                                    {t("autoKeys.appsAdd")}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <div className="flex items-center justify-between gap-3 pt-1 border-t border-[var(--border-subtle)]">
+                                        <div className="min-w-0">
+                                            <p className="text-[11px] font-semibold text-[var(--text-primary)]">
+                                                {t("autoKeys.onlyByHotkeyTitle")}
+                                            </p>
+                                            <p className="text-[11px] text-[var(--text-muted)]">
+                                                {t("autoKeys.onlyByHotkeyDesc")}
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            role="switch"
+                                            aria-checked={rule.onlyByHotkey}
+                                            onClick={() =>
+                                                updateAutoKeyRule(rule.id, {
+                                                    onlyByHotkey:
+                                                        !rule.onlyByHotkey,
+                                                })
+                                            }
+                                            className={`relative h-5 w-9 p-0.5 flex items-center ui-control transition-colors cursor-pointer shrink-0 ${
+                                                rule.onlyByHotkey
+                                                    ? "bg-[var(--accent)] justify-end"
+                                                    : "bg-zinc-700 justify-start"
+                                            }`}
+                                        >
+                                            <motion.span
+                                                layout
+                                                transition={{
+                                                    type: "spring",
+                                                    stiffness: 500,
+                                                    damping: 32,
+                                                }}
+                                                className="h-4 w-4 ui-control bg-white"
+                                            />
+                                        </button>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+
+                <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                    {t("autoKeys.hint")}
+                </p>
+            </motion.section>
+
             {/* 4. DISCORD RICH PRESENCE */}
             <motion.section
                 {...sectionTransition(0.14)}
@@ -1285,31 +1881,59 @@ export function SettingsView({
                                     : "bg-[var(--bg-inner)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                             }`}
                         >
-                            <span>
-                                {hotkeyFilterConfig.manuallyPaused
-                                    ? t("hotkeyFilter.statusPausedManual")
-                                    : hotkeyFilterStatus.paused
-                                      ? t("hotkeyFilter.statusPausedByApp", {
-                                            app:
-                                                hotkeyFilterStatus.activeProcess ||
-                                                "—",
-                                        })
-                                      : hotkeyFilterStatus.matchedRuleName
-                                        ? t("hotkeyFilter.statusAllowedActive", {
-                                              rule: hotkeyFilterStatus.matchedRuleName,
-                                          })
-                                        : enabledAllowedCount > 0 &&
-                                            hotkeyFilterConfig.enabled
-                                          ? t("hotkeyFilter.statusWatching", {
-                                                count: enabledAllowedCount,
-                                            })
-                                          : t("hotkeyFilter.statusAllApps")}
-                            </span>
-                            {!isElectron && (
-                                <span className="text-[11px] text-[var(--text-muted)]">
-                                    {t("hotkeyFilter.webDesktopNotice")}
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                <span>
+                                    {hotkeyFilterConfig.manuallyPaused
+                                        ? t("hotkeyFilter.statusPausedManual")
+                                        : hotkeyFilterStatus.paused
+                                          ? hotkeyFilterStatus.reason === "input"
+                                              ? t("hotkeyFilter.statusPausedInput")
+                                              : hotkeyFilterStatus.reason === "allowlist" ||
+                                                  (hotkeyFilterConfig.enabled &&
+                                                      enabledAllowedCount === 0)
+                                                ? t("hotkeyFilter.statusEmptyAllowlist")
+                                                : t("hotkeyFilter.statusPausedByApp", {
+                                                      app:
+                                                          hotkeyFilterStatus.activeProcess ||
+                                                          "—",
+                                                  })
+                                          : hotkeyFilterStatus.matchedRuleName
+                                            ? t("hotkeyFilter.statusAllowedActive", {
+                                                  rule: hotkeyFilterStatus.matchedRuleName,
+                                              })
+                                            : enabledAllowedCount > 0 &&
+                                                hotkeyFilterConfig.enabled
+                                              ? t("hotkeyFilter.statusWatching", {
+                                                    count: enabledAllowedCount,
+                                                })
+                                              : t("hotkeyFilter.statusAllApps")}
                                 </span>
-                            )}
+                                {hotkeyFilterConfig.enabled &&
+                                    enabledAllowedCount === 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={handleOpenAppsModal}
+                                            className="btn-accent px-2 py-0.5 ui-control text-[11px] font-semibold cursor-pointer"
+                                        >
+                                            {t("hotkeyFilter.addAppNow")}
+                                        </button>
+                                    )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                                {hotkeyFilterConfig.enabled &&
+                                    hotkeyFilterStatus.activeProcess && (
+                                        <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                                            {t("hotkeyFilter.activeWindow", {
+                                                app: hotkeyFilterStatus.activeProcess,
+                                            })}
+                                        </span>
+                                    )}
+                                {!isElectron && (
+                                    <span className="text-[11px] text-[var(--text-muted)]">
+                                        {t("hotkeyFilter.webDesktopNotice")}
+                                    </span>
+                                )}
+                            </div>
                         </div>
                     );
                 })()}
@@ -1354,12 +1978,22 @@ export function SettingsView({
                                 type="button"
                                 role="switch"
                                 aria-checked={item.value}
-                                onClick={() =>
+                                onClick={() => {
+                                    const nextValue = !item.value;
                                     onHotkeyFilterConfigChange({
                                         ...hotkeyFilterConfig,
-                                        [item.key]: !item.value,
-                                    })
-                                }
+                                        [item.key]: nextValue,
+                                    });
+                                    if (
+                                        item.key === "enabled" &&
+                                        nextValue &&
+                                        hotkeyFilterConfig.allowedApps.filter(
+                                            (rule) => rule.enabled,
+                                        ).length === 0
+                                    ) {
+                                        handleOpenAppsModal();
+                                    }
+                                }}
                                 className={`relative shrink-0 h-6 w-11 p-0.5 flex items-center ui-control transition-colors cursor-pointer ${
                                     item.value
                                         ? "bg-[var(--accent)] justify-end"
@@ -1503,6 +2137,11 @@ export function SettingsView({
                 </div>
             </motion.section>
 
+                </>
+            )}
+
+            {activeSettingsTab === "other" && (
+                <>
             {/* 6. ANDROID COMPANION & LAN BRIDGE */}
             <motion.section
                 {...sectionTransition(0.18)}
@@ -2031,6 +2670,8 @@ export function SettingsView({
                     </div>
                 )}
             </motion.section>
+                </>
+            )}
 
             {/* Installed Apps Picker Modal */}
             <AnimatePresence>

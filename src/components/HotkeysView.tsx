@@ -5,6 +5,7 @@ import {
     AudioWaveform,
     Check,
     Edit2,
+    Folder,
     Keyboard,
     Pause,
     Play,
@@ -19,6 +20,7 @@ import {
 import { HotkeyFilterStatus, SoundItem, VoiceChangerConfig } from "../types/sound";
 import { VOICE_PRESETS, VoicePresetDefinition } from "../utils/voicePresets";
 import { normalizeHotkey as normKey } from "../utils/hotkeys";
+import { getCategoryLabel } from "../utils/categoryLabel";
 import { useTranslation } from "../i18n";
 
 interface HotkeysViewProps {
@@ -36,6 +38,7 @@ interface HotkeysViewProps {
     onTogglePauseHotkeys: () => void;
     onOpenSettingsFilter: () => void;
     isElectron: boolean;
+    folderName?: string;
 }
 
 type HotkeyFilterTab = "all" | "sounds" | "voice" | "conflicts" | "unassigned";
@@ -55,6 +58,7 @@ export function HotkeysView({
     onTogglePauseHotkeys,
     onOpenSettingsFilter,
     isElectron,
+    folderName,
 }: HotkeysViewProps) {
     const { t } = useTranslation();
     const [filterQuery, setFilterQuery] = useState("");
@@ -214,6 +218,12 @@ export function HotkeysView({
                         <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] mt-0.5">
                             {t("hotkeys.subtitle")}
                         </p>
+                        {folderName && (
+                            <span className="mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 ui-control bg-[var(--bg-inner)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)]">
+                                <Folder className="w-3 h-3 text-[var(--accent-text)]" />
+                                {t("hotkeys.folderScope", { name: folderName })}
+                            </span>
+                        )}
                     </div>
                 </div>
 
@@ -293,11 +303,15 @@ export function HotkeysView({
                     <div className="flex items-center gap-1.5 text-xs text-amber-400 font-medium">
                         <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                         <span>
-                            {hotkeyFilterStatus.activeProcess
-                                ? t("hotkeyFilter.statusPausedByApp", {
-                                      app: hotkeyFilterStatus.activeProcess,
-                                  })
-                                : t("hotkeyFilter.statusPausedManual")}
+                            {hotkeyFilterStatus.reason === "input"
+                                ? t("hotkeyFilter.statusPausedInput")
+                                : hotkeyFilterStatus.reason === "allowlist"
+                                  ? t("hotkeyFilter.statusEmptyAllowlist")
+                                  : hotkeyFilterStatus.activeProcess
+                                    ? t("hotkeyFilter.statusPausedByApp", {
+                                          app: hotkeyFilterStatus.activeProcess,
+                                      })
+                                    : t("hotkeyFilter.statusPausedManual")}
                         </span>
                     </div>
                 )}
@@ -609,8 +623,7 @@ export function HotkeysView({
                                             )}
                                         </div>
                                         <p className="text-xs text-[var(--text-muted)] mt-0.5 font-mono tabular-nums">
-                                            {t(`categories.${sound.category}`) ||
-                                                sound.category}{" "}
+                                            {getCategoryLabel(t, sound.category)}{" "}
                                             · {sound.duration.toFixed(1)}s
                                         </p>
                                     </div>

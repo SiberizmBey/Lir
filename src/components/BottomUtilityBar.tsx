@@ -5,6 +5,7 @@ import { HotkeyFilterStatus, UIStyle } from "../types/sound";
 import { NavTab } from "./Sidebar";
 import { useTranslation } from "../i18n";
 import { SignalsPanel, useSignalsFeed } from "./SignalsPanel";
+import { checkForUpdateCached, UpdateInfo } from "../utils/updates";
 
 interface BottomUtilityBarProps {
     currentTab: NavTab;
@@ -31,6 +32,8 @@ export function BottomUtilityBar({
     const isWin10 = uiStyle === "win10";
     const isPaused = hotkeyManuallyPaused || hotkeyFilterStatus.paused;
     const [isSignalsOpen, setIsSignalsOpen] = useState(false);
+    const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+    const [isUpdateDismissed, setIsUpdateDismissed] = useState(false);
     const containerRef = useRef<HTMLDivElement | null>(null);
 
     const {
@@ -42,6 +45,22 @@ export function BottomUtilityBar({
         refresh,
         markAllSeen,
     } = useSignalsFeed();
+
+    // Same release lookup the Dynamic Island uses, shared per session.
+    useEffect(() => {
+        let cancelled = false;
+        const timer = window.setTimeout(() => {
+            void checkForUpdateCached().then((info) => {
+                if (!cancelled) setUpdateInfo(info);
+            });
+        }, 2000);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, []);
+
+    const hasUpdate = Boolean(updateInfo) && !isUpdateDismissed;
 
     useEffect(() => {
         if (!isSignalsOpen) return;
@@ -65,6 +84,16 @@ export function BottomUtilityBar({
             window.removeEventListener("keydown", handleEsc);
         };
     }, [isSignalsOpen, markAllSeen]);
+
+    const handleOpenUpdate = () => {
+        if (!updateInfo) return;
+        setIsUpdateDismissed(true);
+        if (window.electronAPI?.openExternal) {
+            window.electronAPI.openExternal(updateInfo.url);
+        } else {
+            window.open(updateInfo.url, "_blank", "noopener");
+        }
+    };
 
     const islandOpacity = backgroundImageEnabled ? 100 - transparency : 84;
     const capsuleStyle = isWin10
@@ -104,7 +133,7 @@ export function BottomUtilityBar({
             {/* Signals Popover anchored above the Bottom Utility Bar */}
             <AnimatePresence>
                 {isSignalsOpen && (
-                    <div className="absolute bottom-full right-0 mb-3 z-50">
+                    <div className="absolute bottom-full right-[56px] mb-3 z-50">
                         <SignalsPanel
                             feed={feed}
                             isLoading={isLoading}
@@ -112,6 +141,8 @@ export function BottomUtilityBar({
                             error={error}
                             onRefresh={refresh}
                             onClose={() => setIsSignalsOpen(false)}
+                            update={hasUpdate ? updateInfo : null}
+                            onOpenUpdate={handleOpenUpdate}
                         />
                     </div>
                 )}
@@ -216,16 +247,20 @@ export function BottomUtilityBar({
                     aria-label={t("signals.buttonTitle")}
                     aria-expanded={isSignalsOpen}
                     className={`relative w-9 h-9 flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
-                        isSignalsOpen
+                        isSignalsOpen || hasUpdate
                             ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]"
                             : "bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-hover)]"
                     }`}
                 >
                     <Bell className="w-4 h-4 shrink-0" />
-                    {unreadCount > 0 && (
+                    {unreadCount > 0 ? (
                         <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[var(--accent)] text-[var(--btn-primary-text)] text-[10px] font-bold font-mono tabular-nums flex items-center justify-center leading-none border border-[var(--bg-island)]">
                             {unreadCount > 99 ? "99+" : unreadCount}
                         </span>
+                    ) : (
+                        hasUpdate && (
+                            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse" />
+                        )
                     )}
                 </motion.button>
             </div>

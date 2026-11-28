@@ -31,6 +31,7 @@ import {
     RefreshCw,
 } from "lucide-react";
 import { SoundCategory, SoundItem, SoundSegment } from "../types/sound";
+import { getCategoryLabel } from "../utils/categoryLabel";
 import { audioEngine } from "../utils/audioEngine";
 import { extractHotkeyFromKeyboardEvent } from "../utils/hotkeys";
 import {
@@ -2027,7 +2028,7 @@ export function LirMakerView({
                 label: s.title,
                 sublabel: isYtAudio
                     ? t("lirMaker.sourceBadgeMusic")
-                    : t(`categories.${s.category}`) || s.category,
+                    : getCategoryLabel(t, s.category),
                 meta: formatTimePrecise(s.duration),
                 hotkey: s.hotkey || undefined,
                 group: isYtAudio

@@ -34,6 +34,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('shortcuts:filterStatus', subscription);
   },
 
+  // Auto keys (Soundpad-style automatic key presses while a sound plays)
+  setAutoKeysConfig: (config) => ipcRenderer.invoke('autokeys:setConfig', config),
+
   // Window controls
   minimizeWindow: () => ipcRenderer.send('window:minimize'),
   maximizeWindow: () => ipcRenderer.send('window:maximize'),

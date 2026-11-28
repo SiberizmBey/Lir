@@ -9,6 +9,7 @@ import {
 import { SoundCategory, SoundItem } from '../types/sound';
 import { useTranslation } from '../i18n';
 import { offloadDataUrlSync } from '../utils/audioAssetStorage';
+import { getCategoryLabel } from '../utils/categoryLabel';
 
 interface AddSoundModalProps {
   onClose: () => void;
@@ -16,6 +17,8 @@ interface AddSoundModalProps {
   isElectron: boolean;
   onOpenElectronFilePicker?: () => Promise<void>;
   existingSoundCount?: number;
+  categoryOptions?: string[];
+  folderId?: string;
 }
 
 export function AddSoundModal({
@@ -24,19 +27,11 @@ export function AddSoundModal({
   isElectron,
   onOpenElectronFilePicker,
   existingSoundCount = 8,
+  categoryOptions,
+  folderId,
 }: AddSoundModalProps) {
   const { t } = useTranslation();
-  const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<SoundCategory>('Meme & Eğlence');
-  const [hotkey, setHotkey] = useState(`F${(existingSoundCount % 12) + 1}`);
-  const [dataUrl, setDataUrl] = useState<string | undefined>(undefined);
-  const [fileName, setFileName] = useState('');
-  const [duration, setDuration] = useState(2.0);
-  const [synthPreset, setSynthPreset] = useState<string | undefined>(undefined);
-  const [isDragging, setIsDragging] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const categories: SoundCategory[] = [
+  const defaultCategories: SoundCategory[] = [
     'Meme & Eğlence',
     'Oyun SFX',
     'Reaksiyon',
@@ -44,6 +39,17 @@ export function AddSoundModal({
     'Müzik',
     'Özel',
   ];
+  const availableCategories: SoundCategory[] =
+    categoryOptions && categoryOptions.length > 0 ? categoryOptions : defaultCategories;
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState<SoundCategory>(availableCategories[0]);
+  const [hotkey, setHotkey] = useState(`F${(existingSoundCount % 12) + 1}`);
+  const [dataUrl, setDataUrl] = useState<string | undefined>(undefined);
+  const [fileName, setFileName] = useState('');
+  const [duration, setDuration] = useState(2.0);
+  const [synthPreset, setSynthPreset] = useState<string | undefined>(undefined);
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const presetCatalog = [
     { name: 'MLG Airhorn', preset: 'airhorn', dur: 1.4, cat: 'Meme & Eğlence' as SoundCategory },
@@ -102,6 +108,7 @@ export function AddSoundModal({
     onAddSound({
       title: title.trim(),
       category,
+      folderId,
       hotkey: hotkey.toUpperCase() || 'F9',
       duration,
       volume: 1.0,
@@ -240,7 +247,7 @@ export function AddSoundModal({
               {t('addSoundModal.category')}
             </label>
             <div className="flex flex-wrap gap-1.5">
-              {categories.map((c) => (
+              {availableCategories.map((c) => (
                 <button
                   key={c}
                   type="button"
@@ -251,7 +258,7 @@ export function AddSoundModal({
                       : 'bg-[var(--bg-inner)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {t(`categories.${c}`) || c}
+                  {getCategoryLabel(t, c)}
                 </button>
               ))}
             </div>
