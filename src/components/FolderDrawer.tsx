@@ -21,6 +21,7 @@ interface FolderDrawerProps {
     floatingHeader?: boolean;
     backgroundImageEnabled?: boolean;
     transparency?: number;
+    forceExpanded?: boolean;
 }
 
 // One-to-one with Sidebar.tsx: same 56px capsule column, same 236px expanded
@@ -51,6 +52,7 @@ export function FolderDrawer({
     floatingHeader = true,
     backgroundImageEnabled = false,
     transparency = 0,
+    forceExpanded = false,
 }: FolderDrawerProps) {
     const { t } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
@@ -60,7 +62,7 @@ export function FolderDrawer({
     const [renameDraft, setRenameDraft] = useState("");
     const createInputRef = useRef<HTMLInputElement | null>(null);
 
-    const expanded = isOpen || isCreating || renamingId !== null;
+    const expanded = isOpen || isCreating || renamingId !== null || forceExpanded;
 
     useEffect(() => {
         if (isCreating) createInputRef.current?.focus();

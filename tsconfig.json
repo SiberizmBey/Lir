@@ -25,5 +25,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["lir-android-remote", "dist", "dist-electron"]
+  "exclude": ["lir-android-remote", "mobile", "dist", "dist-electron"]
 }

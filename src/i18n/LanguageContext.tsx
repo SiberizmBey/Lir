@@ -73,7 +73,7 @@ export function detectSystemLanguage(): Language {
     // For any other international language, default to English
     return 'en';
   }
-  return 'tr';
+  return 'en';
 }
 
 function resolveKey(obj: any, path: string): string | undefined {
@@ -156,8 +156,8 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
 
   const t = useCallback(
     (key: string, params?: Record<string, string | number | undefined>): string => {
-      const activeDict = TRANSLATIONS[language] || TRANSLATIONS['tr'];
-      const fallbackDict = TRANSLATIONS['tr'];
+      const activeDict = TRANSLATIONS[language] || TRANSLATIONS['en'];
+      const fallbackDict = TRANSLATIONS['en'];
 
       let found = resolveKey(activeDict, key);
       if (found === undefined && activeDict !== fallbackDict) {
@@ -195,8 +195,8 @@ export function useTranslation() {
   if (!context) {
     const sysLang = detectSystemLanguage();
     const fallbackT = (key: string, params?: Record<string, string | number | undefined>) => {
-      const dict = TRANSLATIONS[sysLang] || TRANSLATIONS['tr'];
-      const val = resolveKey(dict, key) || resolveKey(TRANSLATIONS['tr'], key) || key;
+      const dict = TRANSLATIONS[sysLang] || TRANSLATIONS['en'];
+      const val = resolveKey(dict, key) || resolveKey(TRANSLATIONS['en'], key) || key;
       return interpolate(val, params);
     };
 

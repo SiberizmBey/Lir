@@ -1,14 +1,22 @@
+import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { env } from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import dotenv from 'dotenv';
 import express from 'express';
 import { ClientType, Constants, Innertube, Log, Platform } from 'youtubei.js';
 import yts from 'yt-search';
+import {
+  attachRemoteRoutes,
+  remoteHub,
+  startRemoteLanServer,
+  stopRemoteLanServer,
+} from './remoteHub.mjs';
 
 const execFileAsync = promisify(execFile);
 Log.setLevel(Log.Level.ERROR);
@@ -31,6 +39,44 @@ const CHUNK_SIZE_BYTES = 2 * 1024 * 1024;
 
 let httpServer = null;
 let serverBaseUrl = '';
+let uiBaseUrl = '';
+
+// Windows güvenlik duvarında LAN erişimi için kural yoksa bir kez UAC ile ekler.
+// Böylece kullanıcı port/PID açmak zorunda kalmaz.
+function ensureWindowsFirewallRule() {
+  if (process.platform !== 'win32' || process.defaultApp) return;
+  const ruleName = 'Lir LAN Remote';
+  execFile(
+    'netsh',
+    ['advfirewall', 'firewall', 'show', 'rule', `name=${ruleName}`],
+    (showErr) => {
+      if (!showErr) return;
+      const exe = process.execPath.replace(/'/g, "''");
+      const args = `advfirewall firewall add rule name="${ruleName}" dir=in action=allow program="${exe}" enable=yes profile=any`;
+      const ps = `Start-Process -WindowStyle Hidden -Verb RunAs -Wait -FilePath netsh.exe -ArgumentList '${args.replace(/'/g, "''")}'`;
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps],
+        { windowsHide: true, timeout: 60000 },
+        (err2) => {
+          if (err2) {
+            console.warn('Lir firewall rule could not be added:', err2.message);
+          } else {
+            console.log('Lir firewall rule added for', process.execPath);
+          }
+        },
+      );
+    },
+  );
+}
+
+// Built UI directory (dist) shipped next to the electron/ folder
+const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
+
+/** Origin the app window should load from over http (a real web origin). */
+export function getUiBaseUrl() {
+  return uiBaseUrl;
+}
 
 export async function startLocalApiServer(options = {}) {
   if (httpServer && serverBaseUrl) {
@@ -1146,6 +1192,12 @@ export async function startLocalApiServer(options = {}) {
     next();
   });
 
+  // Yerel ağ mobil kumanda uçları. Telefonla aynı merkezi paylaşır.
+  attachRemoteRoutes(app);
+  app.get('/api/remote/host-secret', (_req, res) => {
+    res.json({ secret: remoteHub.hostSecret });
+  });
+
   // Spotify endpoints
   app.get('/api/spotify/config', (_req, res) => {
     res.json({
@@ -1443,25 +1495,152 @@ export async function startLocalApiServer(options = {}) {
     }
   });
 
-  httpServer = http.createServer(app);
-  await new Promise((resolve, reject) => {
-    httpServer.once('error', reject);
-    httpServer.listen(0, '127.0.0.1', () => {
-      const addr = httpServer.address();
-      if (addr && typeof addr === 'object') {
-        serverBaseUrl = `http://127.0.0.1:${addr.port}`;
-        resolve();
-      } else {
-        reject(new Error('Yerel API sunucusu portu alınamadı'));
-      }
+  // --- Google ile giriş (sistem tarayıcısı + loopback) ---------------------
+  // Electron'un gömülü penceresinde Firebase popup akışı güvenilir değil, bu
+  // yüzden giriş sistem tarayıcısında yapılır ve ID token buraya geri döner.
+  let googleAuthPending = { state: '', idToken: '', error: '', at: 0 };
+
+  app.get('/auth/google/callback', (_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(`<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <title>Lir • Google Girişi</title>
+  <style>
+    body { background:#09090b; color:#fafafa; font-family:-apple-system,"Segoe UI",Roboto,sans-serif;
+           display:flex; align-items:center; justify-content:center; height:100vh; margin:0; }
+    .box { background:#18181b; border:1px solid #27272a; border-radius:12px; padding:24px 32px;
+           text-align:center; max-width:420px; }
+    h2 { margin:0 0 8px; font-size:16px; }
+    p { margin:0; font-size:13px; color:#a1a1aa; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2 id="title">Giriş doğrulanıyor...</h2>
+    <p id="msg">Lir uygulamasına dönmek için bu sekmeyi kapatabilirsiniz.</p>
+  </div>
+  <script>
+    const params = new URLSearchParams(location.hash.slice(1));
+    const payload = {
+      idToken: params.get('id_token') || '',
+      state: params.get('state') || '',
+      error: params.get('error') || ''
+    };
+    fetch('/api/auth/google/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(() => {
+      document.getElementById('title').textContent = payload.idToken ? 'Giriş tamamlandı' : 'Giriş tamamlanamadı';
+    }).catch(() => {
+      document.getElementById('title').textContent = 'Bağlantı hatası';
     });
+  </script>
+</body>
+</html>`);
   });
+
+  app.post('/api/auth/google/complete', (req, res) => {
+    const body = req.body || {};
+    googleAuthPending = {
+      state: typeof body.state === 'string' ? body.state : '',
+      idToken: typeof body.idToken === 'string' ? body.idToken : '',
+      error: typeof body.error === 'string' ? body.error : '',
+      at: Date.now(),
+    };
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/google/result', (req, res) => {
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const fresh =
+      googleAuthPending.at > 0 && Date.now() - googleAuthPending.at < 5 * 60 * 1000;
+    if (!fresh || (state && googleAuthPending.state !== state)) {
+      res.json({ pending: true });
+      return;
+    }
+    const result = {
+      pending: false,
+      idToken: googleAuthPending.idToken,
+      error: googleAuthPending.error,
+    };
+    googleAuthPending = { state: '', idToken: '', error: '', at: 0 };
+    res.json(result);
+  });
+
+  // Serve the built UI over http as well. Firebase Auth (Google ile giriş)
+  // needs a real web origin: from a file:// page the auth handler rejects the
+  // request with "The requested action is invalid" / auth/popup-blocked.
+  const distIndex = path.resolve(DIST_DIR, 'index.html');
+  if (fs.existsSync(distIndex)) {
+    app.use(express.static(DIST_DIR));
+    app.get(/^\/(?!api\/|auth\/).*/, (_req, res) => {
+      res.sendFile(distIndex);
+    });
+  }
+
+  httpServer = http.createServer(app);
+
+  // A fixed port keeps the origin stable across launches, so Firebase Auth
+  // sessions (IndexedDB) and localStorage survive app restarts.
+  const requestedPort = Number(options.preferredPort);
+  const ports =
+    Number.isFinite(requestedPort) && requestedPort > 0
+      ? [requestedPort]
+      : [47823, 47824, 47825, 47826];
+
+  let listenError = null;
+  for (const port of ports) {
+    try {
+      await new Promise((resolve, reject) => {
+        const onError = (err) => {
+          httpServer.off('listening', onListening);
+          reject(err);
+        };
+        const onListening = () => {
+          httpServer.off('error', onError);
+          resolve();
+        };
+        httpServer.once('error', onError);
+        httpServer.once('listening', onListening);
+        httpServer.listen(port, '127.0.0.1');
+      });
+      listenError = null;
+      break;
+    } catch (err) {
+      listenError = err;
+      if (err?.code !== 'EADDRINUSE') break;
+    }
+  }
+
+  if (listenError) throw listenError;
+
+  const addr = httpServer.address();
+  if (!addr || typeof addr !== 'object') {
+    throw new Error('Yerel API sunucusu portu alınamadı');
+  }
+  serverBaseUrl = `http://127.0.0.1:${addr.port}`;
+  // Firebase Auth requires the origin host to be an authorized domain;
+  // "localhost" is authorized by default, a raw IP is not.
+  uiBaseUrl = `http://localhost:${addr.port}`;
+
+  // Mobil kumanda: arayüzün host rolüyle bağlanması için gizli anahtar,
+  // ardından telefondan erişilebilen LAN sunucusu (0.0.0.0:3000).
+  if (!remoteHub.hostSecret) {
+    remoteHub.setHostSecret(crypto.randomBytes(24).toString('hex'));
+  }
+  remoteHub.attachUpgrade(httpServer);
+  await startRemoteLanServer();
+  ensureWindowsFirewallRule();
 
   console.log(`Lir Electron local API listening on ${serverBaseUrl}`);
   return serverBaseUrl;
 }
 
 export async function stopLocalApiServer() {
+  stopRemoteLanServer();
   if (httpServer) {
     await new Promise((resolve) => {
       httpServer.close(() => resolve());

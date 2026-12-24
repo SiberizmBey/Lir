@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Sliders, Keyboard, HelpCircle, Pause, Bell } from "lucide-react";
+import { Keyboard, HelpCircle, Pause, Bell } from "lucide-react";
 import { HotkeyFilterStatus, UIStyle } from "../types/sound";
 import { NavTab } from "./Sidebar";
 import { useTranslation } from "../i18n";
@@ -109,17 +109,12 @@ export function BottomUtilityBar({
     const utilityTabs: Array<{
         id: NavTab;
         label: string;
-        icon: typeof Sliders;
+        icon: typeof Keyboard;
     }> = [
         {
             id: "hotkeys",
             label: t("nav.hotkeys"),
             icon: Keyboard,
-        },
-        {
-            id: "routing",
-            label: t("nav.routing"),
-            icon: Sliders,
         },
         {
             id: "guide",
@@ -160,6 +155,7 @@ export function BottomUtilityBar({
                 {/* Pause / Resume Hotkeys Circular Icon Toggle */}
                 <motion.button
                     type="button"
+                    data-tour="utility-pause-hotkeys"
                     whileHover={{ scale: 1.06 }}
                     whileTap={{ scale: 0.92 }}
                     onClick={onTogglePauseHotkeys}
@@ -198,6 +194,7 @@ export function BottomUtilityBar({
                             <motion.button
                                 key={item.id}
                                 type="button"
+                                data-tour={`utility-${item.id}`}
                                 whileHover={{ scale: 1.06 }}
                                 whileTap={{ scale: 0.92 }}
                                 onClick={() => onTabChange(item.id)}
@@ -240,6 +237,7 @@ export function BottomUtilityBar({
                 {/* Signals Notification Bell Circular Button */}
                 <motion.button
                     type="button"
+                    data-tour="utility-signals"
                     whileHover={{ scale: 1.06 }}
                     whileTap={{ scale: 0.92 }}
                     onClick={() => setIsSignalsOpen((prev) => !prev)}

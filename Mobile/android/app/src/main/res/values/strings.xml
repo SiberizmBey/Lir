@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Lir Remote</string>
+    <string name="title_activity_main">Lir Remote</string>
+    <string name="package_name">com.anticvalley.lirremote</string>
+    <string name="custom_url_scheme">com.anticvalley.lirremote</string>
+</resources>

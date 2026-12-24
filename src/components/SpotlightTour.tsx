@@ -1,13 +1,17 @@
-import { useEffect, useId, useLayoutEffect, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { ArrowLeft, ArrowRight, Check, Sparkles, X } from "lucide-react";
 import { NavTab } from "./Sidebar";
 import { useTranslation } from "../i18n";
 
+export type TourSettingsTab = "general" | "theme" | "other";
+
 export interface TourStepDefinition {
     selector: string;
     tab: NavTab;
     expandSidebar?: boolean;
+    expandFolderDrawer?: boolean;
+    settingsTab?: TourSettingsTab;
     titleKey: string;
     descKey: string;
     preferredPlacement?: "top" | "bottom" | "left" | "right";
@@ -34,6 +38,21 @@ export const TOUR_STEPS: TourStepDefinition[] = [
         titleKey: "tour.step3Title",
         descKey: "tour.step3Desc",
         preferredPlacement: "bottom",
+    },
+    {
+        selector: '[data-tour="koru-banner"]',
+        tab: "soundboard",
+        titleKey: "tour.stepBannerTitle",
+        descKey: "tour.stepBannerDesc",
+        preferredPlacement: "bottom",
+    },
+    {
+        selector: '[data-tour="folder-drawer"]',
+        tab: "soundboard",
+        expandFolderDrawer: true,
+        titleKey: "tour.stepFoldersTitle",
+        descKey: "tour.stepFoldersDesc",
+        preferredPlacement: "left",
     },
     {
         selector: '[data-tour="sidebar-nav"]',
@@ -84,18 +103,78 @@ export const TOUR_STEPS: TourStepDefinition[] = [
         preferredPlacement: "right",
     },
     {
-        selector: '[data-tour="bottom-utility-bar"]',
+        selector: '[data-tour="sidebar-tab-rooms"]',
+        tab: "rooms",
+        expandSidebar: true,
+        titleKey: "tour.stepRoomsTitle",
+        descKey: "tour.stepRoomsDesc",
+        preferredPlacement: "right",
+    },
+    {
+        selector: '[data-tour="rooms-panel"]',
+        tab: "rooms",
+        titleKey: "tour.stepRoomsPanelTitle",
+        descKey: "tour.stepRoomsPanelDesc",
+        preferredPlacement: "bottom",
+    },
+    {
+        selector: '[data-tour="utility-pause-hotkeys"]',
         tab: "soundboard",
-        titleKey: "tour.step10Title",
-        descKey: "tour.step10Desc",
+        titleKey: "tour.stepUtilityPauseTitle",
+        descKey: "tour.stepUtilityPauseDesc",
         preferredPlacement: "top",
     },
     {
-        selector: '[data-tour="sidebar-settings"]',
+        selector: '[data-tour="utility-hotkeys"]',
+        tab: "hotkeys",
+        titleKey: "tour.stepUtilityHotkeysTitle",
+        descKey: "tour.stepUtilityHotkeysDesc",
+        preferredPlacement: "top",
+    },
+    {
+        selector: '[data-tour="utility-routing"]',
+        tab: "routing",
+        titleKey: "tour.stepUtilityRoutingTitle",
+        descKey: "tour.stepUtilityRoutingDesc",
+        preferredPlacement: "top",
+    },
+    {
+        selector: '[data-tour="utility-guide"]',
+        tab: "guide",
+        titleKey: "tour.stepUtilityGuideTitle",
+        descKey: "tour.stepUtilityGuideDesc",
+        preferredPlacement: "top",
+    },
+    {
+        selector: '[data-tour="utility-signals"]',
+        tab: "soundboard",
+        titleKey: "tour.stepUtilitySignalsTitle",
+        descKey: "tour.stepUtilitySignalsDesc",
+        preferredPlacement: "top",
+    },
+    {
+        selector: '[data-tour="settings-tabs"]',
         tab: "settings",
+        settingsTab: "general",
+        titleKey: "tour.stepSettingsGeneralTitle",
+        descKey: "tour.stepSettingsGeneralDesc",
+        preferredPlacement: "bottom",
+    },
+    {
+        selector: '[data-tour="settings-tabs"]',
+        tab: "settings",
+        settingsTab: "theme",
+        titleKey: "tour.stepSettingsThemeTitle",
+        descKey: "tour.stepSettingsThemeDesc",
+        preferredPlacement: "bottom",
+    },
+    {
+        selector: '[data-tour="settings-onboarding"]',
+        tab: "settings",
+        settingsTab: "other",
         titleKey: "tour.step11Title",
         descKey: "tour.step11Desc",
-        preferredPlacement: "right",
+        preferredPlacement: "bottom",
     },
 ];
 
@@ -106,6 +185,8 @@ interface SpotlightTourProps {
     onClose: () => void;
     onNavigateTab: (tab: NavTab) => void;
     onSetSidebarExpanded: (expanded: boolean) => void;
+    onSetFolderExpanded?: (expanded: boolean) => void;
+    onSetSettingsTab?: (tab: TourSettingsTab | null) => void;
 }
 
 interface SpotlightRect {
@@ -116,8 +197,8 @@ interface SpotlightRect {
     radius: number;
 }
 
-const POPOVER_WIDTH = 350;
-const POPOVER_EST_HEIGHT = 210;
+const POPOVER_WIDTH = 360;
+const POPOVER_FALLBACK_HEIGHT = 230;
 const VIEWPORT_MARGIN = 16;
 const SPOTLIGHT_PADDING = 8;
 
@@ -128,10 +209,14 @@ export function SpotlightTour({
     onClose,
     onNavigateTab,
     onSetSidebarExpanded,
+    onSetFolderExpanded,
+    onSetSettingsTab,
 }: SpotlightTourProps) {
     const { t } = useTranslation();
     const maskId = useId();
+    const popoverRef = useRef<HTMLDivElement | null>(null);
     const [targetRect, setTargetRect] = useState<SpotlightRect | null>(null);
+    const [popoverHeight, setPopoverHeight] = useState(POPOVER_FALLBACK_HEIGHT);
     const [viewport, setViewport] = useState(() => ({
         w: typeof window !== "undefined" ? window.innerWidth : 1280,
         h: typeof window !== "undefined" ? window.innerHeight : 800,
@@ -140,15 +225,47 @@ export function SpotlightTour({
     const safeIndex = Math.max(0, Math.min(TOUR_STEPS.length - 1, currentStepIndex));
     const step = TOUR_STEPS[safeIndex];
 
-    // Navigate tab + expand sidebar when step activates
+    // Navigate tab + expand sidebar/folder/settingsTab when step activates
     useEffect(() => {
         if (!isOpen) {
             onSetSidebarExpanded(false);
+            onSetFolderExpanded?.(false);
+            onSetSettingsTab?.(null);
             return;
         }
         onNavigateTab(step.tab);
         onSetSidebarExpanded(Boolean(step.expandSidebar));
-    }, [isOpen, safeIndex, step.tab, step.expandSidebar, onNavigateTab, onSetSidebarExpanded]);
+        onSetFolderExpanded?.(Boolean(step.expandFolderDrawer));
+        onSetSettingsTab?.(step.settingsTab ?? null);
+    }, [
+        isOpen,
+        safeIndex,
+        step.tab,
+        step.expandSidebar,
+        step.expandFolderDrawer,
+        step.settingsTab,
+        onNavigateTab,
+        onSetSidebarExpanded,
+        onSetFolderExpanded,
+        onSetSettingsTab,
+    ]);
+
+    // Measure actual rendered popover height continuously so it can never clip off-screen
+    useLayoutEffect(() => {
+        if (!isOpen) return;
+        const el = popoverRef.current;
+        if (!el) return;
+
+        const updateHeight = () => {
+            const h = el.getBoundingClientRect().height;
+            if (h > 0) setPopoverHeight(h);
+        };
+
+        updateHeight();
+        const ro = new ResizeObserver(updateHeight);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [isOpen, safeIndex]);
 
     // Measure target element continuously during spring transitions
     useLayoutEffect(() => {
@@ -156,6 +273,7 @@ export function SpotlightTour({
 
         let activeEl: Element | null = null;
         let resizeObserver: ResizeObserver | null = null;
+        let scrolledOnce = false;
 
         const measure = () => {
             setViewport({ w: window.innerWidth, h: window.innerHeight });
@@ -163,6 +281,13 @@ export function SpotlightTour({
             if (!el) {
                 setTargetRect(null);
                 return;
+            }
+            if (!scrolledOnce && typeof (el as HTMLElement).scrollIntoView === "function") {
+                scrolledOnce = true;
+                (el as HTMLElement).scrollIntoView({
+                    block: "nearest",
+                    inline: "nearest",
+                });
             }
             const rect = el.getBoundingClientRect();
             if (rect.width <= 0 || rect.height <= 0) return;
@@ -206,7 +331,7 @@ export function SpotlightTour({
             window.removeEventListener("resize", measure);
             window.removeEventListener("scroll", measure, true);
         };
-    }, [isOpen, safeIndex, step.selector]);
+    }, [isOpen, safeIndex, step.selector, step.settingsTab]);
 
     // Keyboard navigation
     useEffect(() => {
@@ -235,10 +360,12 @@ export function SpotlightTour({
 
     if (!isOpen) return null;
 
-    // Compute smart popover coordinates clamped cleanly inside the viewport
+    // Compute smart popover coordinates using real measured height, strictly clamped inside viewport
     const cardWidth = Math.min(POPOVER_WIDTH, viewport.w - VIEWPORT_MARGIN * 2);
+    const maxAllowedHeight = Math.max(140, viewport.h - VIEWPORT_MARGIN * 2);
+    const cardHeight = Math.min(popoverHeight, maxAllowedHeight);
     let cardLeft = (viewport.w - cardWidth) / 2;
-    let cardTop = (viewport.h - POPOVER_EST_HEIGHT) / 2;
+    let cardTop = Math.max(VIEWPORT_MARGIN, (viewport.h - cardHeight) / 2);
 
     if (targetRect) {
         const gap = 14;
@@ -251,37 +378,34 @@ export function SpotlightTour({
 
         if (pref === "right" && spaceRight >= cardWidth + gap + VIEWPORT_MARGIN) {
             cardLeft = targetRect.left + targetRect.width + gap;
-            cardTop = targetRect.top + targetRect.height / 2 - POPOVER_EST_HEIGHT / 2;
+            cardTop = targetRect.top + targetRect.height / 2 - cardHeight / 2;
         } else if (
             pref === "left" &&
             spaceLeft >= cardWidth + gap + VIEWPORT_MARGIN
         ) {
             cardLeft = targetRect.left - cardWidth - gap;
-            cardTop = targetRect.top + targetRect.height / 2 - POPOVER_EST_HEIGHT / 2;
+            cardTop = targetRect.top + targetRect.height / 2 - cardHeight / 2;
         } else if (
             pref === "top" &&
-            spaceTop >= POPOVER_EST_HEIGHT + gap + VIEWPORT_MARGIN
+            spaceTop >= cardHeight + gap + VIEWPORT_MARGIN
         ) {
             cardLeft = targetRect.left + targetRect.width / 2 - cardWidth / 2;
-            cardTop = targetRect.top - POPOVER_EST_HEIGHT - gap;
-        } else if (spaceBottom >= POPOVER_EST_HEIGHT + gap + VIEWPORT_MARGIN) {
+            cardTop = targetRect.top - cardHeight - gap;
+        } else if (spaceBottom >= cardHeight + gap + VIEWPORT_MARGIN) {
             cardLeft = targetRect.left + targetRect.width / 2 - cardWidth / 2;
             cardTop = targetRect.top + targetRect.height + gap;
-        } else if (spaceTop >= POPOVER_EST_HEIGHT + gap + VIEWPORT_MARGIN) {
+        } else if (spaceTop >= cardHeight + gap + VIEWPORT_MARGIN) {
             cardLeft = targetRect.left + targetRect.width / 2 - cardWidth / 2;
-            cardTop = targetRect.top - POPOVER_EST_HEIGHT - gap;
+            cardTop = targetRect.top - cardHeight - gap;
         } else if (spaceRight >= cardWidth + gap + VIEWPORT_MARGIN) {
             cardLeft = targetRect.left + targetRect.width + gap;
             cardTop = targetRect.top;
+        } else if (spaceLeft >= cardWidth + gap + VIEWPORT_MARGIN) {
+            cardLeft = targetRect.left - cardWidth - gap;
+            cardTop = targetRect.top;
         } else {
             cardLeft = (viewport.w - cardWidth) / 2;
-            cardTop = Math.max(
-                VIEWPORT_MARGIN,
-                Math.min(
-                    viewport.h - POPOVER_EST_HEIGHT - VIEWPORT_MARGIN,
-                    targetRect.top + targetRect.height + gap,
-                ),
-            );
+            cardTop = targetRect.top + targetRect.height + gap;
         }
 
         cardLeft = Math.max(
@@ -290,7 +414,7 @@ export function SpotlightTour({
         );
         cardTop = Math.max(
             VIEWPORT_MARGIN,
-            Math.min(viewport.h - POPOVER_EST_HEIGHT - VIEWPORT_MARGIN, cardTop),
+            Math.min(viewport.h - cardHeight - VIEWPORT_MARGIN, cardTop),
         );
     }
 
@@ -375,6 +499,7 @@ export function SpotlightTour({
 
             {/* Floating Step Popover */}
             <motion.div
+                ref={popoverRef}
                 initial={false}
                 animate={{
                     left: cardLeft,
@@ -386,7 +511,7 @@ export function SpotlightTour({
                     damping: 30,
                 }}
                 style={{ width: cardWidth }}
-                className="fixed z-10 ui-modal bg-[var(--bg-modal)] border border-[var(--accent-border)] p-5 shadow-2xl flex flex-col gap-3.5"
+                className="fixed z-10 ui-modal bg-[var(--bg-modal)] border border-[var(--accent-border)] p-5 shadow-2xl flex flex-col gap-3.5 max-h-[calc(100vh-32px)] overflow-y-auto"
             >
                 <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 ui-control bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[11px] font-mono font-semibold text-[var(--accent-text)]">
@@ -410,7 +535,7 @@ export function SpotlightTour({
                 </div>
 
                 {/* Progress Bar */}
-                <div className="h-1 w-full bg-[var(--bg-inner)] rounded-full overflow-hidden">
+                <div className="h-1 w-full bg-[var(--bg-inner)] rounded-full overflow-hidden shrink-0">
                     <motion.div
                         initial={false}
                         animate={{
@@ -439,7 +564,7 @@ export function SpotlightTour({
                     </motion.div>
                 </AnimatePresence>
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] shrink-0">
                     <button
                         type="button"
                         disabled={safeIndex === 0}

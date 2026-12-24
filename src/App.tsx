@@ -29,8 +29,9 @@ import {
     RemoteConnectedClient,
     RelayBridgeConfig,
     RelayBridgeConnectionState,
+    RoomSoundEntry,
 } from "./types/sound";
-import { STARTER_SOUNDS } from "./utils/starterSounds";
+import { LEGACY_STARTER_SOUND_IDS } from "./utils/starterSounds";
 import {
     DEFAULT_VOICE_CHANGER_CONFIG,
     VOICE_PRESETS,
@@ -48,7 +49,6 @@ import { BottomUtilityBar } from "./components/BottomUtilityBar";
 import { SoundCard } from "./components/SoundCard";
 import { HotkeyModal, ExistingHotkeyBinding } from "./components/HotkeyModal";
 import { AddSoundModal } from "./components/AddSoundModal";
-import { AudioRoutingView } from "./components/AudioRoutingView";
 import { VoiceChangerView } from "./components/VoiceChangerView";
 import { HotkeysView } from "./components/HotkeysView";
 import { RecorderView } from "./components/RecorderView";
@@ -57,12 +57,16 @@ import { SpotifyMusicView } from "./components/SpotifyMusicView";
 import { GuideView } from "./components/GuideView";
 import { SettingsView } from "./components/SettingsView";
 import { SubtitleTranslatorView } from "./components/SubtitleTranslatorView";
+import { RoomsView } from "./components/RoomsView";
+import { FirebaseErrorBoundary } from "./components/FirebaseErrorBoundary";
 import { Footer } from "./components/Footer";
 import { KoruBanner } from "./components/KoruBanner";
 import { FolderDrawer } from "./components/FolderDrawer";
 import { VbCableGuardOverlay } from "./components/VbCableGuardOverlay";
 import { SetupWizard } from "./components/SetupWizard";
-import { SpotlightTour } from "./components/SpotlightTour";
+import { WhatsNewModal } from "./components/WhatsNewModal";
+import { SpotlightTour, TourSettingsTab } from "./components/SpotlightTour";
+import { auth, onAuthStateChanged, type User } from "./firebase";
 import {
     getStoredBackgroundImage,
     storeBackgroundImage,
@@ -75,7 +79,16 @@ import {
 import { useTranslation } from "./i18n";
 import { getPersistentItem, setPersistentItem } from "./utils/persistentStore";
 import { offloadSoundItem, offloadSoundsArray } from "./utils/audioAssetStorage";
+import {
+    createEmptyRemoteMusicState,
+    describeRemoteMusicError,
+    normalizeRemoteMusicProvider,
+    searchRemoteMusic,
+    type RemoteMusicState,
+} from "./utils/remoteMusic";
+import { matchAndFetchYouTubeAudio } from "./utils/youtubeService";
 import { getCategoryLabel } from "./utils/categoryLabel";
+import { version as PACKAGE_VERSION } from "../package.json";
 
 const STORAGE_KEY_SOUNDS = "lir_soundboard_sounds_v1";
 const STORAGE_KEY_CONFIG = "lir_soundboard_config_v1";
@@ -91,6 +104,7 @@ const STORAGE_KEY_APPEARANCE = "lir_appearance_v1";
 const STORAGE_KEY_RELAY_BRIDGE = "lir_relay_bridge_v1";
 const STORAGE_KEY_ONBOARDING = "lir_onboarding_completed_v1";
 const STORAGE_KEY_TOUR = "lir_tour_completed_v1";
+const WHATS_NEW_SEEN_KEY = "lir_whats_new_seen_v1";
 const DEFAULT_RELAY_URL = "https://lirandroid.anticvalley.com.tr";
 
 function generateRandomRoomCode(): string {
@@ -115,7 +129,9 @@ function generateHostSecret(): string {
 
 function createDefaultRelayBridgeConfig(): RelayBridgeConfig {
     return {
-        enabled: true,
+        // Mobil Deck kapalı başlar. Açıkken masaüstü uygulaması bulut sinyal
+        // sunucusunu yoklar; kapalıyken hiç istek harcanmaz.
+        enabled: false,
         relayUrl: DEFAULT_RELAY_URL,
         roomCode: generateRandomRoomCode(),
         hostSecret: generateHostSecret(),
@@ -440,19 +456,28 @@ export default function App() {
                         (item): item is SoundItem =>
                             Boolean(item) && typeof item === "object",
                     );
-                    return offloadSoundsArray(cleaned).sounds.map((sound) => ({
+                    const needsPurge =
+                        getPersistentItem("lir_starter_purged_v1") !== "1";
+                    const filtered = needsPurge
+                        ? cleaned.filter(
+                              (sound) => !LEGACY_STARTER_SOUND_IDS.has(sound.id),
+                          )
+                        : cleaned;
+                    if (needsPurge) {
+                        setPersistentItem("lir_starter_purged_v1", "1");
+                    }
+                    return offloadSoundsArray(filtered).sounds.map((sound) => ({
                         ...sound,
                         folderId: sound.folderId ?? DEFAULT_FOLDER_ID,
                     }));
                 }
+            } else {
+                setPersistentItem("lir_starter_purged_v1", "1");
             }
         } catch {
             // fallback
         }
-        return STARTER_SOUNDS.map((sound) => ({
-            ...sound,
-            folderId: DEFAULT_FOLDER_ID,
-        }));
+        return [];
     });
 
     const activeFolder = useMemo<SoundFolder>(
@@ -647,13 +672,70 @@ export default function App() {
             return true;
         }
     });
+    const [isWhatsNewOpen, setIsWhatsNewOpen] = useState(false);
+    const [whatsNewVersion, setWhatsNewVersion] = useState(
+        String(PACKAGE_VERSION).replace(/^v/i, ""),
+    );
     const [isTourActive, setIsTourActive] = useState<boolean>(false);
     const [tourStepIndex, setTourStepIndex] = useState<number>(0);
     const [tourSidebarExpanded, setTourSidebarExpanded] = useState<boolean>(false);
+    const [tourFolderExpanded, setTourFolderExpanded] = useState<boolean>(false);
+    const [tourSettingsTab, setTourSettingsTab] = useState<TourSettingsTab | null>(null);
+    const [requestedSettingsTab, setRequestedSettingsTab] = useState<"audio" | null>(null);
+    const [authUser, setAuthUser] = useState<User | null>(null);
+    const [authLoading, setAuthLoading] = useState<boolean>(true);
     const [discordStatus, setDiscordStatus] = useState<DiscordStatus>({
         connected: false,
         clientId: "1558769862053077114",
     });
+
+    const closeWhatsNew = useCallback(() => {
+        setIsWhatsNewOpen(false);
+        try {
+            setPersistentItem(
+                WHATS_NEW_SEEN_KEY,
+                whatsNewVersion,
+            );
+        } catch {
+            // The modal can still be reopened from Settings if storage fails.
+        }
+    }, [whatsNewVersion]);
+
+    useEffect(() => {
+        if (isSetupWizardOpen) return;
+        const desktopMode =
+            typeof window !== "undefined" &&
+            Boolean(window.electronAPI?.isElectron);
+
+        const timer = window.setTimeout(() => {
+            if (!desktopMode) {
+                const seen = getPersistentItem(WHATS_NEW_SEEN_KEY);
+                if (seen !== whatsNewVersion) setIsWhatsNewOpen(true);
+                return;
+            }
+
+            void window.electronAPI?.getAppVersion?.().then((version) => {
+                const cleanVersion =
+                    String(version || whatsNewVersion).replace(/^v/i, "");
+                setWhatsNewVersion(cleanVersion);
+                const seen = getPersistentItem(WHATS_NEW_SEEN_KEY);
+                if (seen !== cleanVersion) setIsWhatsNewOpen(true);
+            }).catch(() => {
+                const seen = getPersistentItem(WHATS_NEW_SEEN_KEY);
+                if (seen !== whatsNewVersion) setIsWhatsNewOpen(true);
+            });
+        }, 900);
+
+        return () => window.clearTimeout(timer);
+    }, [isSetupWizardOpen, whatsNewVersion]);
+
+    useEffect(() => {
+        const unsub = onAuthStateChanged(auth, (user) => {
+            setAuthUser(user);
+            setAuthLoading(false);
+        });
+        return () => unsub();
+    }, []);
 
     const handleCompleteSetupWizard = useCallback((startTour: boolean) => {
         try {
@@ -692,12 +774,16 @@ export default function App() {
         }
         setIsTourActive(false);
         setTourSidebarExpanded(false);
+        setTourFolderExpanded(false);
+        setTourSettingsTab(null);
         setCurrentTab("soundboard");
     }, []);
 
     const handleOpenSetupWizard = useCallback(() => {
         setIsTourActive(false);
         setTourSidebarExpanded(false);
+        setTourFolderExpanded(false);
+        setTourSettingsTab(null);
         setIsSetupWizardOpen(true);
     }, []);
 
@@ -895,6 +981,26 @@ export default function App() {
     }, [routingConfig]);
 
     useEffect(() => {
+        if (!isElectron || !window.electronAPI?.onMainWindowVisibility) return;
+        return window.electronAPI.onMainWindowVisibility((visible) => {
+            if (!visible) return;
+            audioEngine.setRoutingConfig(
+                routingConfig.primaryDeviceId,
+                routingConfig.secondaryDeviceId,
+                routingConfig.dualOutputEnabled,
+                routingConfig.masterVolume,
+                routingConfig.muteMicOnPlay,
+                routingConfig.monitorVolume,
+            );
+            void audioEngine.setMicrophonePassThrough(
+                routingConfig.micPassThrough,
+                routingConfig.micDeviceId,
+                routingConfig.micVolume,
+            );
+        });
+    }, [isElectron, routingConfig]);
+
+    useEffect(() => {
         try {
             setPersistentItem(
                 STORAGE_KEY_VOICE_CHANGER,
@@ -1082,13 +1188,19 @@ export default function App() {
         const handleUserGesture = () => {
             audioEngine.resumeContexts();
         };
+        const stopMicrophone = () => {
+            void audioEngine.setMicrophonePassThrough(false);
+        };
         window.addEventListener("click", handleUserGesture);
         window.addEventListener("keydown", handleUserGesture);
         window.addEventListener("focus", handleUserGesture);
+        window.addEventListener("beforeunload", stopMicrophone);
         return () => {
             window.removeEventListener("click", handleUserGesture);
             window.removeEventListener("keydown", handleUserGesture);
             window.removeEventListener("focus", handleUserGesture);
+            window.removeEventListener("beforeunload", stopMicrophone);
+            stopMicrophone();
         };
     }, []);
 
@@ -1428,6 +1540,9 @@ export default function App() {
 
     // Real-time Host WebSocket bridge for Android LAN companion clients
     const remoteWsRef = useRef<WebSocket | null>(null);
+    const [remoteMusic, setRemoteMusic] = useState<RemoteMusicState>(
+        createEmptyRemoteMusicState,
+    );
     const buildRemoteSnapshot = useCallback(() => {
         return {
             sounds: sounds.map((s) => ({
@@ -1457,9 +1572,11 @@ export default function App() {
                     badge: t(`voicePresets.${p.id}_badge`) || p.badge,
                 })),
             },
+            music: remoteMusic,
             updatedAt: Date.now(),
         };
     }, [
+        remoteMusic,
         sounds,
         activePlaybackTracks,
         routingConfig.masterVolume,
@@ -1473,6 +1590,10 @@ export default function App() {
 
     const snapshotRef = useRef(buildRemoteSnapshot);
     snapshotRef.current = buildRemoteSnapshot;
+
+    const addSoundRef = useRef<((sound: Omit<SoundItem, "id" | "addedAt">) => SoundItem) | null>(
+        null,
+    );
 
     const remoteActionsRef = useRef({
         handlePlaySound,
@@ -1488,6 +1609,9 @@ export default function App() {
         sounds,
         routingConfig,
         voiceChangerConfig,
+        remoteMusic,
+        setRemoteMusic,
+        addSoundRef,
     });
     remoteActionsRef.current = {
         handlePlaySound,
@@ -1503,6 +1627,9 @@ export default function App() {
         sounds,
         routingConfig,
         voiceChangerConfig,
+        remoteMusic,
+        setRemoteMusic,
+        addSoundRef,
     };
 
     const relayWsRef = useRef<WebSocket | null>(null);
@@ -1541,6 +1668,113 @@ export default function App() {
             typeof msg.volume === "number"
         ) {
             actions.handleVolumeChange(msg.soundId, msg.volume);
+        } else if (action === "music:search") {
+            const requestId = typeof msg.requestId === "string" ? msg.requestId : "";
+            const provider = normalizeRemoteMusicProvider(msg.provider);
+            const query = typeof msg.query === "string" ? msg.query.slice(0, 120) : "";
+            actions.setRemoteMusic({
+                requestId,
+                provider,
+                query,
+                status: "searching",
+                error: "",
+                results: [],
+                addedTitle: "",
+                updatedAt: Date.now(),
+            });
+            void searchRemoteMusic(provider, query)
+                .then((results) => {
+                    actions.setRemoteMusic((prev) =>
+                        prev.requestId === requestId
+                            ? {
+                                  ...prev,
+                                  status: "ready",
+                                  results,
+                                  error: "",
+                                  updatedAt: Date.now(),
+                              }
+                            : prev,
+                    );
+                })
+                .catch((err: unknown) => {
+                    actions.setRemoteMusic((prev) =>
+                        prev.requestId === requestId
+                            ? {
+                                  ...prev,
+                                  status: "error",
+                                  results: [],
+                                  error: describeRemoteMusicError(provider, err),
+                                  updatedAt: Date.now(),
+                              }
+                            : prev,
+                    );
+                });
+        } else if (action === "music:add") {
+            const key = typeof msg.key === "string" ? msg.key : "";
+            const target = actions.remoteMusic.results.find((item) => item.key === key);
+            if (!target) {
+                actions.setRemoteMusic((prev) => ({
+                    ...prev,
+                    status: "error",
+                    error: "Seçilen parça listede bulunamadı. Lütfen yeniden arayın.",
+                    updatedAt: Date.now(),
+                }));
+            } else {
+                const title =
+                    target.provider === "spotify" && target.subtitle
+                        ? `${target.subtitle} - ${target.title}`
+                        : target.title;
+                actions.setRemoteMusic((prev) => ({
+                    ...prev,
+                    status: "adding",
+                    error: "",
+                    updatedAt: Date.now(),
+                }));
+                void (async () => {
+                    const matched = await matchAndFetchYouTubeAudio({
+                        trackName: target.title,
+                        artistName: target.subtitle,
+                        durationSec: target.durationSec,
+                        videoId: target.videoId || undefined,
+                    });
+                    const decoded = await audioEngine.decodeDataUrlToBuffer(
+                        matched.audioUrl,
+                    );
+                    const duration =
+                        decoded?.duration ||
+                        matched.track.durationSec ||
+                        target.durationSec ||
+                        30;
+                    actions.addSoundRef.current?.({
+                        title,
+                        hotkey: "",
+                        duration,
+                        category: "Müzik",
+                        volume: 0.9,
+                        isFavorite: false,
+                        loop: false,
+                        playMode: "overlap",
+                        dataUrl: matched.audioUrl,
+                    });
+                    actions.setRemoteMusic((prev) => ({
+                        ...prev,
+                        status: "ready",
+                        error: "",
+                        addedTitle: title,
+                        updatedAt: Date.now(),
+                    }));
+                })().catch((err: unknown) => {
+                    actions.setRemoteMusic((prev) => ({
+                        ...prev,
+                        status: "error",
+                        error:
+                            err instanceof Error
+                                ? err.message
+                                : "Parça ses panosuna eklenemedi.",
+                        updatedAt: Date.now(),
+                    }));
+                });
+            }
         } else if (action === "master:volume" && typeof msg.volume === "number") {
             const vol = Math.max(0, Math.min(1.5, msg.volume));
             actions.setRoutingConfig((prev) => ({
@@ -1572,11 +1806,29 @@ export default function App() {
 
         let disposed = false;
         let reconnectTimer: number | null = null;
+        let hostSecret = "";
+
+        const loadHostSecret = async () => {
+            if (!window.electronAPI?.isElectron) return;
+            try {
+                const res = await fetch("/api/remote/host-secret");
+                if (!res.ok) return;
+                const data = (await res.json()) as { secret?: string };
+                hostSecret = data.secret || "";
+            } catch {
+                // ignore; dev sunucusunda gerekmez
+            }
+        };
 
         const connect = () => {
             if (disposed) return;
             try {
-                const ws = new WebSocket(`${protocol}//${host}/ws/remote?role=host`);
+                const secretQuery = hostSecret
+                    ? `&secret=${encodeURIComponent(hostSecret)}`
+                    : "";
+                const ws = new WebSocket(
+                    `${protocol}//${host}/ws/remote?role=host${secretQuery}`,
+                );
                 remoteWsRef.current = ws;
 
                 ws.onopen = () => {
@@ -1627,7 +1879,9 @@ export default function App() {
             }
         };
 
-        connect();
+        void loadHostSecret().finally(() => {
+            if (!disposed) connect();
+        });
         return () => {
             disposed = true;
             if (reconnectTimer) window.clearTimeout(reconnectTimer);
@@ -1708,6 +1962,16 @@ export default function App() {
             setRtcSignalStatus("error");
             return;
         }
+
+        // Yoklama aralıkları Upstash kotasını (ayda 500K komut) koruyacak
+        // şekilde seçilir: boştayken 12 sn'de bir tek komut, yeni bir teklif
+        // geldikten sonra 30 sn boyunca 3 sn'de bir.
+        const HOST_POLL_FAST_MS = 3000;
+        const HOST_POLL_IDLE_MS = 12000;
+        const HOST_FAST_WINDOW_MS = 30000;
+        const HOST_ROOM_REFRESH_MS = 45000;
+        let lastRoomRefreshAt = 0;
+        let fastUntil = 0;
 
         let disposed = false;
         let pollTimer: number | null = null;
@@ -1907,6 +2171,7 @@ export default function App() {
         const pollSignal = async () => {
             if (disposed) return;
             const cfg = relayConfigRef.current;
+            const refreshRoom = Date.now() - lastRoomRefreshAt >= HOST_ROOM_REFRESH_MS;
             try {
                 const res = await fetch(signalEndpoint, {
                     method: "POST",
@@ -1919,11 +2184,13 @@ export default function App() {
                         deviceName: cfg.deviceName || "Lir Masaüstü",
                         requirePin: cfg.requirePin,
                         soundCount: remoteActionsRef.current.sounds.length,
+                        refresh: refreshRoom,
                     }),
                 });
                 if (!res.ok) {
                     if (!disposed) setRtcSignalStatus("error");
                 } else {
+                    if (refreshRoom) lastRoomRefreshAt = Date.now();
                     if (!disposed) setRtcSignalStatus("connected");
                     const data = (await res.json()) as {
                         offers?: Array<{
@@ -1934,7 +2201,8 @@ export default function App() {
                             sdp: RTCSessionDescriptionInit;
                         }>;
                     };
-                    if (Array.isArray(data.offers)) {
+                    if (Array.isArray(data.offers) && data.offers.length > 0) {
+                        fastUntil = Date.now() + HOST_FAST_WINDOW_MS;
                         for (const offer of data.offers) {
                             void handleIncomingOffer(offer);
                         }
@@ -1944,7 +2212,8 @@ export default function App() {
                 if (!disposed) setRtcSignalStatus("error");
             } finally {
                 if (!disposed) {
-                    pollTimer = window.setTimeout(() => void pollSignal(), 2800);
+                    const delay = Date.now() < fastUntil ? HOST_POLL_FAST_MS : HOST_POLL_IDLE_MS;
+                    pollTimer = window.setTimeout(() => void pollSignal(), delay);
                 }
             }
         };
@@ -2410,6 +2679,54 @@ export default function App() {
         setSounds((prev) => [newSound, ...prev]);
         return newSound;
     };
+    addSoundRef.current = handleAddSound;
+
+    const handlePlayRoomSound = useCallback(
+        (entry: RoomSoundEntry, resolvedDataUrl?: string, roomId?: string) => {
+            const tempSound: SoundItem = {
+                id: `room-${roomId || "x"}-${entry.id}`,
+                title: entry.title,
+                category: (entry.category as SoundCategory) || "Özel",
+                hotkey: "",
+                duration: entry.duration || 1,
+                volume: 1,
+                isFavorite: false,
+                loop: false,
+                playMode:
+                    routingConfig.playbackMode === "cutoff"
+                        ? "restart"
+                        : "overlap",
+                addedAt: entry.createdAtMs || Date.now(),
+                dataUrl: resolvedDataUrl || entry.remoteUrl,
+                synthPreset: entry.synthPreset,
+                trimStart: entry.trimStart,
+                trimEnd: entry.trimEnd,
+            };
+            handlePlaySound(tempSound, false);
+        },
+        [handlePlaySound, routingConfig.playbackMode],
+    );
+
+    const handleImportRoomSoundToBoard = (
+        entry: RoomSoundEntry,
+        resolvedDataUrl?: string,
+    ) => {
+        handleAddSound({
+            title: entry.title,
+            category: (entry.category as SoundCategory) || "Özel",
+            hotkey: "",
+            duration: entry.duration || 1,
+            volume: 1,
+            isFavorite: false,
+            loop: false,
+            playMode: "restart",
+            folderId: activeFolder.id,
+            dataUrl: resolvedDataUrl || entry.remoteUrl,
+            synthPreset: entry.synthPreset,
+            trimStart: entry.trimStart,
+            trimEnd: entry.trimEnd,
+        });
+    };
 
     const handleUpdateSoundTrim = useCallback(
         (
@@ -2477,7 +2794,7 @@ export default function App() {
                 ),
             );
         }
-        setSounds(STARTER_SOUNDS.map((sound) => ({ ...sound, folderId: targetFolder.id })));
+        setSounds([]);
         setIsResetConfirmOpen(false);
     };
 
@@ -2562,7 +2879,10 @@ export default function App() {
             {/* Sidebar */}
             <Sidebar
                 currentTab={currentTab}
-                onTabChange={setCurrentTab}
+                onTabChange={(tab) => {
+                    setRequestedSettingsTab(null);
+                    setCurrentTab(tab);
+                }}
                 soundCount={sounds.length}
                 activePlayingCount={activePlayingIds.length}
                 isVoiceChangerActive={isVoiceChangerActive}
@@ -2765,7 +3085,7 @@ export default function App() {
                                                     damping: 26,
                                                 }}
                                                 onClick={handleResetToDefaults}
-                                                title={t('soundboard.loadStarterSounds')}
+                                                title={t('soundboard.resetModalTitle')}
                                                 className="p-2.5 ui-control bg-[var(--bg-island)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                                             >
                                                 <RotateCcw className="w-4 h-4" />
@@ -3007,14 +3327,6 @@ export default function App() {
                                 />
                             )}
 
-                            {currentTab === "routing" && (
-                                <AudioRoutingView
-                                    routingConfig={routingConfig}
-                                    onRoutingConfigChange={setRoutingConfig}
-                                    isElectron={isElectron}
-                                />
-                            )}
-
                             {currentTab === "hotkeys" && (
                                 <HotkeysView
                                     sounds={activeFolderSounds}
@@ -3066,7 +3378,10 @@ export default function App() {
                                             manuallyPaused: !prev.manuallyPaused,
                                         }))
                                     }
-                                    onOpenSettingsFilter={() => setCurrentTab("settings")}
+                                    onOpenSettingsFilter={() => {
+                                        setRequestedSettingsTab(null);
+                                        setCurrentTab("settings");
+                                    }}
                                     isElectron={isElectron}
                                 />
                             )}
@@ -3112,12 +3427,29 @@ export default function App() {
                                     onPlaySound={handlePlaySound}
                                     onStopSound={handleStopSound}
                                     onGoToSoundboard={() => setCurrentTab("soundboard")}
-                                    onOpenRouting={() => setCurrentTab("routing")}
+                                    onOpenRouting={() => {
+                                        setRequestedSettingsTab("audio");
+                                        setCurrentTab("settings");
+                                    }}
                                     onOpenInMaker={(sound) => {
                                         setMakerInitialSoundId(sound.id);
                                         setCurrentTab("maker");
                                     }}
                                 />
+                            )}
+
+                            {currentTab === "rooms" && (
+                                <FirebaseErrorBoundary>
+                                    <RoomsView
+                                        authUser={authUser}
+                                        authLoading={authLoading}
+                                        sounds={sounds}
+                                        activePlayingIds={activePlayingIds}
+                                        onPlayRoomSound={handlePlayRoomSound}
+                                        onStopRoomSound={handleStopSound}
+                                        onImportRoomSoundToBoard={handleImportRoomSoundToBoard}
+                                    />
+                                </FirebaseErrorBoundary>
                             )}
 
                             {currentTab === "settings" && (
@@ -3157,6 +3489,12 @@ export default function App() {
                                         relayClients={relayClients}
                                         onOpenSetupWizard={handleOpenSetupWizard}
                                         onStartTour={handleStartTour}
+                                        onOpenWhatsNew={() => setIsWhatsNewOpen(true)}
+                                        forcedSettingsTab={
+                                            isTourActive
+                                                ? tourSettingsTab
+                                                : requestedSettingsTab
+                                        }
                                     />
                                     <Footer />
                                 </div>
@@ -3177,6 +3515,7 @@ export default function App() {
                             onRename={handleRenameFolder}
                             onDelete={handleDeleteFolder}
                             floatingHeader={uiStyle !== "win10"}
+                            forceExpanded={isTourActive && tourFolderExpanded}
                         />
                     )}
 
@@ -3353,6 +3692,12 @@ export default function App() {
                 )}
             </AnimatePresence>
 
+            <WhatsNewModal
+                open={isWhatsNewOpen && !isSetupWizardOpen && !isTourActive}
+                version={whatsNewVersion}
+                onClose={closeWhatsNew}
+            />
+
             {/* Step-by-Step Animated Spotlight Tutorial */}
             <SpotlightTour
                 isOpen={
@@ -3365,6 +3710,8 @@ export default function App() {
                 onClose={handleCloseTour}
                 onNavigateTab={setCurrentTab}
                 onSetSidebarExpanded={setTourSidebarExpanded}
+                onSetFolderExpanded={setTourFolderExpanded}
+                onSetSettingsTab={setTourSettingsTab}
             />
         </div>
         </MotionConfig>

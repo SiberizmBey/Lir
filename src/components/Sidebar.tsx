@@ -8,6 +8,7 @@ import {
     Settings,
     ScanText,
     Disc3,
+    Users,
 } from "lucide-react";
 import { UIStyle } from "../types/sound";
 import { useTranslation } from "../i18n";
@@ -18,6 +19,7 @@ export type NavTab =
     | "recorder"
     | "maker"
     | "spotify"
+    | "rooms"
     | "routing"
     | "hotkeys"
     | "translator"
@@ -86,6 +88,12 @@ export function Sidebar({
             id: "translator" as NavTab,
             label: t("nav.translator"),
             icon: ScanText,
+            badge: null,
+        },
+        {
+            id: "rooms" as NavTab,
+            label: t("nav.rooms"),
+            icon: Users,
             badge: null,
         },
     ];

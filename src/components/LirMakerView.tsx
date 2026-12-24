@@ -15,7 +15,6 @@ import {
     ZoomOut,
     Music,
     ArrowRight,
-    Sparkles,
     Save,
     Layers,
     ChevronUp,
@@ -25,7 +24,6 @@ import {
     Split,
     ArrowUpDown,
     X,
-    Tag,
     Keyboard,
     Disc3,
     RefreshCw,
@@ -240,6 +238,7 @@ export function LirMakerView({
     const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
 
     const [isDraggingFile, setIsDraggingFile] = useState(false);
+    const [studioTab, setStudioTab] = useState<"regions" | "queue">("regions");
     const [canvasSizeTick, setCanvasSizeTick] = useState(0);
 
     const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -2084,29 +2083,83 @@ export function LirMakerView({
             ? null
             : REGION_PALETTE[(activeRegionIndex - 1 + REGION_PALETTE.length) % REGION_PALETTE.length];
 
+    const isPreviewingRegions =
+        isPlaying && (previewMode === "regions" || previewMode === "single-region");
+    const isPreviewingQueue = isPlaying && previewMode === "combined-queue";
+
     return (
         <div className="flex-1 flex flex-col gap-5 w-full">
-            {/* Page Header */}
+            {/* Page Header (Unified with VoiceChangerView / RecorderView / SettingsView) */}
             <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5">
                     <div className="w-11 h-11 ui-inner bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
                         <Scissors className="w-5 h-5" />
                     </div>
                     <div>
-                        <div className="flex flex-wrap items-center gap-2.5">
-                            <h1 className="text-lg font-bold text-[var(--text-primary)] tracking-tight">
-                                {t("lirMaker.title")}
-                            </h1>
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-mono border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)] px-2.5 py-0.5 ui-control font-semibold">
-                                <Sparkles className="w-3 h-3" />
-                                <span>{t("lirMaker.noRenderBadge")}</span>
-                            </span>
-                        </div>
+                        <h1 className="text-lg font-bold text-[var(--text-primary)] tracking-tight">
+                            {t("lirMaker.title")}
+                        </h1>
                         <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] mt-0.5">
-                            {t("lirMaker.subtitle")}
+                            {t("lirMaker.subtitle")} · {t("lirMaker.noRenderBadge")}
                         </p>
                     </div>
                 </div>
+
+                {activeBuffer && (
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="hidden sm:flex items-center gap-1.5 text-xs font-mono tabular-nums text-[var(--text-secondary)] pr-1">
+                            <strong className="text-[var(--accent-text)]">
+                                {formatTimePrecise(totalRegionsDuration)}
+                            </strong>
+                            <span className="text-[var(--text-muted)]">
+                                / {formatTimePrecise(fullDuration)}
+                            </span>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() => setLoopPreview((v) => !v)}
+                            title={t("lirMaker.loopSelection")}
+                            className={`flex items-center gap-1.5 px-3 py-2 ui-control text-xs font-medium border transition-colors cursor-pointer ${
+                                loopPreview
+                                    ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]"
+                                    : "bg-[var(--bg-card)] border-[var(--border-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            }`}
+                        >
+                            <Repeat className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">{t("lirMaker.loopSelection")}</span>
+                        </button>
+
+                        <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.95 }}
+                            onClick={toggleRegionsPreview}
+                            className={`flex items-center gap-2 px-4 py-2 ui-control text-xs font-semibold cursor-pointer ${
+                                isPreviewingRegions
+                                    ? "bg-rose-950/80 hover:bg-rose-900 border border-rose-700 text-rose-200"
+                                    : "btn-accent"
+                            }`}
+                        >
+                            {isPreviewingRegions ? (
+                                <>
+                                    <Square className="w-3.5 h-3.5 fill-current" />
+                                    <span>{t("lirMaker.stopSelection")}</span>
+                                </>
+                            ) : (
+                                <>
+                                    <Play className="w-3.5 h-3.5 fill-current" />
+                                    <span>
+                                        {regions.length > 1
+                                            ? t("lirMaker.playAllSelections", {
+                                                  count: regions.length,
+                                              })
+                                            : t("lirMaker.playSelection")}
+                                    </span>
+                                </>
+                            )}
+                        </motion.button>
+                    </div>
+                )}
             </div>
 
             {/* Feedback Banner */}
@@ -2134,421 +2187,317 @@ export function LirMakerView({
                 )}
             </AnimatePresence>
 
-            {/* 1. Source Selection Card */}
-            <section className="app-card ui-card border border-[var(--border-card)] p-5 flex flex-col gap-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                        <Music className="w-4 h-4 text-[var(--accent-text)]" />
-                        <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                            {t("lirMaker.sourceTitle")}
-                        </h2>
-                    </div>
-
-                    <div className="inline-flex p-1 ui-control bg-[var(--bg-inner)] border border-[var(--border-subtle)] gap-1">
-                        <button
-                            type="button"
-                            onClick={() => setSourceMode("board")}
-                            className={`px-3 py-1.5 ui-control text-xs font-semibold transition-colors cursor-pointer ${
-                                sourceMode === "board"
-                                    ? "btn-accent"
-                                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                            }`}
-                        >
-                            {t("lirMaker.fromBoard")}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setSourceMode("file")}
-                            className={`px-3 py-1.5 ui-control text-xs font-semibold transition-colors cursor-pointer ${
-                                sourceMode === "file"
-                                    ? "btn-accent"
-                                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                            }`}
-                        >
-                            {t("lirMaker.fromFile")}
-                        </button>
-                    </div>
-                </div>
-
-                {sourceMode === "board" ? (
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                        <LirSelect
-                            value={selectedDropdownValue}
-                            onChange={(nextVal) => {
-                                if (nextVal.startsWith("ytcache:")) {
-                                    setSelectedCacheVideoId(
-                                        nextVal.slice("ytcache:".length),
-                                    );
-                                } else if (nextVal.startsWith("board:")) {
-                                    setSelectedCacheVideoId(null);
-                                    setSelectedBoardId(nextVal.slice("board:".length));
-                                }
-                            }}
-                            options={boardSourceOptions}
-                            placeholder={t("lirMaker.selectSoundPlaceholder")}
-                            searchable
-                            searchPlaceholder={t("lirMaker.searchSourcePlaceholder")}
-                            emptyMessage={t("lirMaker.noSourceMatch")}
-                            ariaLabel={t("lirMaker.sourceTitle")}
-                            className="flex-1"
-                            headerAction={
-                                <button
-                                    type="button"
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        void refreshCachedTracks();
-                                    }}
-                                    title={t("lirMaker.refreshCachedTooltip")}
-                                    className="p-1.5 ui-control bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
-                                >
-                                    <RefreshCw
-                                        className={`w-3.5 h-3.5 ${
-                                            isRefreshingCache ? "animate-spin" : ""
-                                        }`}
-                                    />
-                                </button>
-                            }
-                        />
-                    </div>
-                ) : (
-                    <div className="flex flex-col gap-3">
-                        <div
-                            onDragOver={(e) => {
-                                e.preventDefault();
-                                setIsDraggingFile(true);
-                            }}
-                            onDragLeave={() => setIsDraggingFile(false)}
-                            onDrop={(e) => {
-                                e.preventDefault();
-                                setIsDraggingFile(false);
-                                const file = e.dataTransfer.files?.[0];
-                                if (file) handleFileSelected(file);
-                            }}
-                            onClick={() => fileInputRef.current?.click()}
-                            className={`border-2 border-dashed ui-inner p-5 flex flex-col items-center justify-center text-center cursor-pointer transition-all ${
-                                isDraggingFile
-                                    ? "border-[var(--accent)] bg-[var(--accent-subtle)]"
-                                    : "border-[var(--border-input)] bg-[var(--bg-inner)] hover:border-[var(--border-hover)]"
-                            }`}
-                        >
-                            <input
-                                ref={fileInputRef}
-                                type="file"
-                                accept="audio/*"
-                                className="hidden"
-                                onChange={(e) => {
-                                    const file = e.target.files?.[0];
-                                    if (file) handleFileSelected(file);
-                                    e.currentTarget.value = "";
-                                }}
-                            />
-                            <Upload className="w-5 h-5 text-[var(--accent-text)] mb-1.5" />
-                            <p className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
-                                {fileSource
-                                    ? fileSource.title
-                                    : t("lirMaker.dropzoneTitle")}
-                            </p>
-                            <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-                                {t("lirMaker.dropzoneHint")}
-                            </p>
-                        </div>
-
-                        {isElectron && (
-                            <button
-                                type="button"
-                                onClick={() => void handleElectronFileOpen()}
-                                className="flex items-center justify-center gap-2 py-2 px-4 ui-input bg-[var(--bg-inner)] border border-[var(--border-subtle)] hover:border-[var(--border-hover)] text-xs font-medium text-[var(--text-primary)] transition-colors cursor-pointer"
-                            >
-                                <FolderOpen className="w-4 h-4 text-[var(--accent-text)]" />
-                                <span>{t("addSoundModal.browseComputer")}</span>
-                            </button>
-                        )}
-                    </div>
-                )}
-            </section>
-
-            {/* 2. Waveform & Multi-Selection Editor */}
-            <section className="app-card ui-card border border-[var(--border-card)] p-5 flex flex-col gap-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                                {t("lirMaker.waveformTitle")}
-                            </h2>
-                            <span className="inline-flex items-center px-2 py-0.5 ui-control text-[10px] font-mono font-semibold bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)]">
-                                {t("lirMaker.multiSelectBadge")}
-                            </span>
-                        </div>
-                        <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                            {t("lirMaker.dragHint")}
-                        </p>
-                    </div>
-
-                    {/* Zoom Controls */}
-                    <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] text-[var(--text-muted)] mr-1 flex items-center gap-1">
-                            {zoom > 1 ? (
-                                <ZoomIn className="w-3.5 h-3.5" />
-                            ) : (
-                                <ZoomOut className="w-3.5 h-3.5" />
-                            )}
-                            <span>{t("lirMaker.zoomLabel")}:</span>
-                        </span>
-                        {([1, 2, 4, 8] as const).map((z) => (
-                            <button
-                                key={z}
-                                type="button"
-                                disabled={!activeBuffer}
-                                onClick={() => {
-                                    setZoom(z);
-                                    if (z === 1) setScrollRatio(0);
-                                }}
-                                className={`px-2.5 py-1 ui-control text-[11px] font-mono font-semibold border transition-colors cursor-pointer disabled:opacity-40 ${
-                                    zoom === z
-                                        ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]"
-                                        : "bg-[var(--bg-inner)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                                }`}
-                            >
-                                {z}x
-                            </button>
-                        ))}
-                    </div>
-                </div>
-
-                {/* Waveform Canvas Box */}
-                <div
-                    ref={waveBoxRef}
-                    className="relative w-full h-52 ui-inner bg-[var(--bg-inner)] border border-[var(--border-subtle)] overflow-hidden"
-                >
-                    <canvas
-                        ref={canvasRef}
-                        onPointerDown={handleCanvasPointerDown}
-                        onPointerMove={handleCanvasPointerMove}
-                        onPointerUp={handleCanvasPointerUp}
-                        onPointerCancel={handleCanvasPointerUp}
-                        className={`w-full h-full block touch-none ${
-                            activeBuffer && !isDecoding && !loadError
-                                ? "cursor-crosshair opacity-100"
-                                : "opacity-0 pointer-events-none"
-                        }`}
-                    />
-                    {(isDecoding || loadError || !activeBuffer) && (
-                        <div className="absolute inset-0 flex items-center justify-center px-6 text-center pointer-events-none">
-                            {isDecoding ? (
-                                <p className="text-xs text-[var(--text-secondary)] animate-pulse">
-                                    {t("lirMaker.loadingWaveform")}
-                                </p>
-                            ) : loadError ? (
-                                <p className="text-xs text-rose-400">{loadError}</p>
-                            ) : (
-                                <p className="text-xs text-[var(--text-muted)]">
-                                    {t("lirMaker.emptyWaveform")}
-                                </p>
-                            )}
-                        </div>
-                    )}
-                </div>
-
-                {/* Zoom Horizontal Pan Slider */}
-                {activeBuffer && zoom > 1 && (
-                    <div className="flex items-center gap-3 px-1">
-                        <span className="text-[11px] font-mono text-[var(--text-muted)] shrink-0">
-                            {formatTimePrecise(viewStart)}
-                        </span>
-                        <input
-                            type="range"
-                            min={0}
-                            max={1}
-                            step={0.005}
-                            value={scrollRatio}
-                            onChange={(e) =>
-                                setScrollRatio(parseFloat(e.target.value))
-                            }
-                            className="w-full"
-                        />
-                        <span className="text-[11px] font-mono text-[var(--text-muted)] shrink-0">
-                            {formatTimePrecise(viewEnd)}
-                        </span>
-                    </div>
-                )}
-
-                {/* Interactive Multi-Selection Chips Bar */}
-                {activeBuffer && (
-                    <div className="flex flex-wrap items-center gap-2 p-3 ui-inner bg-[var(--bg-inner)] border border-[var(--border-subtle)]">
-                        {regions.map((reg, idx) => {
-                            const isFocus = reg.id === activeRegion.id;
-                            const isPlayingThis =
-                                isPlaying && playingSegmentId === reg.id;
-                            const pal =
-                                idx === 0
-                                    ? null
-                                    : REGION_PALETTE[
-                                          (idx - 1 + REGION_PALETTE.length) %
-                                              REGION_PALETTE.length
-                                      ];
-                            return (
-                                <div
-                                    key={reg.id}
-                                    onClick={() => {
-                                        setActiveRegionId(reg.id);
-                                        setCursorTime(reg.start);
-                                    }}
-                                    className={`inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 ui-control border text-xs font-mono transition-all cursor-pointer ${
-                                        isFocus
-                                            ? "bg-[var(--accent-subtle)] border-[var(--accent)] text-[var(--text-primary)] ring-1 ring-[var(--accent-border)]"
-                                            : "bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]"
-                                    }`}
-                                >
-                                    <span
-                                        className="font-bold"
-                                        style={
-                                            !isFocus && pal
-                                                ? { color: pal.hex }
-                                                : undefined
-                                        }
-                                    >
-                                        #{idx + 1}
-                                        {reg.label?.trim() ? ` · ${reg.label.trim()}` : ""}
-                                    </span>
-                                    <span className="tabular-nums text-[11px]">
-                                        {formatTimePrecise(reg.start)} →{" "}
-                                        {formatTimePrecise(reg.end)}
-                                    </span>
+            {/* Studio 2-Column Workspace */}
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                {/* Left Column: Source + Waveform + Precision + Slices/Queue */}
+                <div className="xl:col-span-8 flex flex-col gap-5 min-w-0">
+                    {/* Primary Waveform Studio Card (Single Elevation + Hairline Dividers) */}
+                    <section className="app-card ui-card border border-[var(--border-card)] overflow-hidden flex flex-col">
+                        {/* Top Toolbar: Source Switch + Picker + Zoom */}
+                        <div className="p-4 sm:p-5 flex flex-col gap-3.5 border-b border-[var(--border-subtle)]">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div className="inline-flex p-1 ui-control bg-[var(--bg-inner)] border border-[var(--border-subtle)] gap-1">
                                     <button
                                         type="button"
-                                        title={t("lirMaker.previewSegmentTitle")}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (
-                                                isPlayingThis &&
-                                                previewMode === "single-region"
-                                            ) {
-                                                stopPreview();
-                                            } else {
-                                                startSingleRegionPreview(reg);
-                                            }
-                                        }}
-                                        className="p-0.5 rounded hover:bg-white/10 text-[var(--accent-text)] cursor-pointer"
+                                        onClick={() => setSourceMode("board")}
+                                        className={`px-3 py-1.5 ui-control text-xs font-semibold transition-colors cursor-pointer ${
+                                            sourceMode === "board"
+                                                ? "btn-accent"
+                                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                        }`}
                                     >
-                                        {isPlayingThis &&
-                                        previewMode === "single-region" ? (
-                                            <Square className="w-3 h-3 fill-current" />
-                                        ) : (
-                                            <Play className="w-3 h-3 fill-current" />
-                                        )}
+                                        {t("lirMaker.fromBoard")}
                                     </button>
-                                    {regions.length > 1 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setSourceMode("file")}
+                                        className={`px-3 py-1.5 ui-control text-xs font-semibold transition-colors cursor-pointer ${
+                                            sourceMode === "file"
+                                                ? "btn-accent"
+                                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                        }`}
+                                    >
+                                        {t("lirMaker.fromFile")}
+                                    </button>
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                    <span className="text-[11px] text-[var(--text-muted)] mr-1 flex items-center gap-1">
+                                        {zoom > 1 ? (
+                                            <ZoomIn className="w-3.5 h-3.5" />
+                                        ) : (
+                                            <ZoomOut className="w-3.5 h-3.5" />
+                                        )}
+                                        <span className="hidden sm:inline">{t("lirMaker.zoomLabel")}</span>
+                                    </span>
+                                    {([1, 2, 4, 8] as const).map((z) => (
+                                        <button
+                                            key={z}
+                                            type="button"
+                                            disabled={!activeBuffer}
+                                            onClick={() => {
+                                                setZoom(z);
+                                                if (z === 1) setScrollRatio(0);
+                                            }}
+                                            className={`px-2.5 py-1 ui-control text-[11px] font-mono font-semibold border transition-colors cursor-pointer disabled:opacity-40 ${
+                                                zoom === z
+                                                    ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]"
+                                                    : "bg-[var(--bg-inner)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                            }`}
+                                        >
+                                            {z}x
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {sourceMode === "board" ? (
+                                <LirSelect
+                                    value={selectedDropdownValue}
+                                    onChange={(nextVal) => {
+                                        if (nextVal.startsWith("ytcache:")) {
+                                            setSelectedCacheVideoId(
+                                                nextVal.slice("ytcache:".length),
+                                            );
+                                        } else if (nextVal.startsWith("board:")) {
+                                            setSelectedCacheVideoId(null);
+                                            setSelectedBoardId(nextVal.slice("board:".length));
+                                        }
+                                    }}
+                                    options={boardSourceOptions}
+                                    placeholder={t("lirMaker.selectSoundPlaceholder")}
+                                    searchable
+                                    searchPlaceholder={t("lirMaker.searchSourcePlaceholder")}
+                                    emptyMessage={t("lirMaker.noSourceMatch")}
+                                    ariaLabel={t("lirMaker.sourceTitle")}
+                                    className="w-full"
+                                    headerAction={
                                         <button
                                             type="button"
-                                            title={t("lirMaker.removeSegmentTitle")}
                                             onClick={(e) => {
                                                 e.stopPropagation();
-                                                handleRemoveRegion(reg.id);
+                                                void refreshCachedTracks();
                                             }}
-                                            className="p-0.5 rounded hover:bg-rose-500/20 text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                                            title={t("lirMaker.refreshCachedTooltip")}
+                                            className="p-1.5 ui-control bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
                                         >
-                                            <X className="w-3 h-3" />
+                                            <RefreshCw
+                                                className={`w-3.5 h-3.5 ${
+                                                    isRefreshingCache ? "animate-spin" : ""
+                                                }`}
+                                            />
+                                        </button>
+                                    }
+                                />
+                            ) : (
+                                <div className="flex flex-col sm:flex-row items-stretch gap-2.5">
+                                    <div
+                                        onDragOver={(e) => {
+                                            e.preventDefault();
+                                            setIsDraggingFile(true);
+                                        }}
+                                        onDragLeave={() => setIsDraggingFile(false)}
+                                        onDrop={(e) => {
+                                            e.preventDefault();
+                                            setIsDraggingFile(false);
+                                            const file = e.dataTransfer.files?.[0];
+                                            if (file) handleFileSelected(file);
+                                        }}
+                                        onClick={() => fileInputRef.current?.click()}
+                                        className={`flex-1 border border-dashed ui-input px-4 py-3 flex items-center gap-3 cursor-pointer transition-colors ${
+                                            isDraggingFile
+                                                ? "border-[var(--accent)] bg-[var(--accent-subtle)]"
+                                                : "border-[var(--border-input)] bg-[var(--bg-inner)] hover:border-[var(--border-hover)]"
+                                        }`}
+                                    >
+                                        <input
+                                            ref={fileInputRef}
+                                            type="file"
+                                            accept="audio/*"
+                                            className="hidden"
+                                            onChange={(e) => {
+                                                const file = e.target.files?.[0];
+                                                if (file) handleFileSelected(file);
+                                                e.currentTarget.value = "";
+                                            }}
+                                        />
+                                        <Upload className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                                        <div className="min-w-0">
+                                            <p className="text-xs font-medium text-[var(--text-primary)] truncate">
+                                                {fileSource ? fileSource.title : t("lirMaker.dropzoneTitle")}
+                                            </p>
+                                            <p className="text-[11px] text-[var(--text-muted)] truncate">
+                                                {t("lirMaker.dropzoneHint")}
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    {isElectron && (
+                                        <button
+                                            type="button"
+                                            onClick={() => void handleElectronFileOpen()}
+                                            className="flex items-center justify-center gap-2 px-4 py-2.5 ui-control bg-[var(--bg-inner)] border border-[var(--border-subtle)] hover:border-[var(--border-hover)] text-xs font-medium text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+                                        >
+                                            <FolderOpen className="w-4 h-4 text-[var(--accent-text)]" />
+                                            <span>{t("addSoundModal.browseComputer")}</span>
                                         </button>
                                     )}
                                 </div>
-                            );
-                        })}
+                            )}
+                        </div>
 
-                        <button
-                            type="button"
-                            onClick={handleAddNewRegionButton}
-                            className="inline-flex items-center gap-1.5 px-3 py-1 ui-control bg-[var(--accent-subtle)] hover:brightness-110 border border-[var(--accent-border)] text-[var(--accent-text)] text-xs font-semibold cursor-pointer"
-                        >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>{t("lirMaker.addRegionBtn").replace(/^\+\s*/, "")}</span>
-                        </button>
-
-                        <button
-                            type="button"
-                            disabled={!canInvertCut}
-                            onClick={handleInvertActiveSelection}
-                            className="inline-flex items-center gap-1.5 px-3 py-1 ui-control bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-                        >
-                            <Split className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                            <span>{t("lirMaker.invertCutBtn")}</span>
-                        </button>
-
-                        {regions.length > 1 && (
-                            <button
-                                type="button"
-                                onClick={handleSortRegionsByTime}
-                                className="inline-flex items-center gap-1.5 px-3 py-1 ui-control bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        {/* Waveform Canvas Surface */}
+                        <div className="relative flex flex-col bg-[var(--bg-inner)]">
+                            <div
+                                className="flex items-center justify-between gap-2 px-4 sm:px-5 pt-3 pb-1 text-[11px] text-[var(--text-muted)]"
                             >
-                                <ArrowUpDown className="w-3.5 h-3.5" />
-                                <span>{t("lirMaker.sortRegionsBtn")}</span>
-                            </button>
-                        )}
-                    </div>
-                )}
-
-                {/* Playback & Precision Time Controls */}
-                {activeBuffer && (
-                    <div className="flex flex-col gap-3">
-                        <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 ui-inner bg-[var(--bg-inner)] border border-[var(--border-subtle)]">
-                            <div className="flex flex-wrap items-center gap-2">
-                                <motion.button
-                                    type="button"
-                                    whileTap={{ scale: 0.94 }}
-                                    onClick={toggleRegionsPreview}
-                                    className={`flex items-center gap-2 px-4 py-2 ui-control text-xs font-semibold cursor-pointer ${
-                                        isPlaying &&
-                                        (previewMode === "regions" ||
-                                            previewMode === "single-region")
-                                            ? "bg-rose-950/80 hover:bg-rose-900 border border-rose-700 text-rose-200"
-                                            : "btn-accent"
-                                    }`}
-                                >
-                                    {isPlaying &&
-                                    (previewMode === "regions" ||
-                                        previewMode === "single-region") ? (
-                                        <>
-                                            <Square className="w-3.5 h-3.5 fill-current" />
-                                            <span>{t("lirMaker.stopSelection")}</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Play className="w-3.5 h-3.5 fill-current" />
-                                            <span>
-                                                {regions.length > 1
-                                                    ? t("lirMaker.playAllSelections", {
-                                                          count: regions.length,
-                                                      })
-                                                    : t("lirMaker.playSelection")}
-                                            </span>
-                                        </>
-                                    )}
-                                </motion.button>
-
-                                <button
-                                    type="button"
-                                    onClick={() => setLoopPreview((v) => !v)}
-                                    className={`flex items-center gap-1.5 px-3 py-2 ui-control text-xs font-medium border transition-colors cursor-pointer ${
-                                        loopPreview
-                                            ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]"
-                                            : "bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                                    }`}
-                                >
-                                    <Repeat className="w-3.5 h-3.5" />
-                                    <span>{t("lirMaker.loopSelection")}</span>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={handleResetTrim}
-                                    className="flex items-center gap-1.5 px-3 py-2 ui-control text-xs font-medium bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                                >
-                                    <RotateCcw className="w-3.5 h-3.5" />
-                                    <span>{t("lirMaker.resetTrim")}</span>
-                                </button>
+                                <span>{t("lirMaker.dragHint")}</span>
+                                <span className="font-mono tabular-nums">
+                                    {activeSourceTitle}
+                                </span>
                             </div>
 
-                            {/* Preview Volume + Live Readout */}
-                            <div className="flex flex-wrap items-center gap-4">
+                            <div
+                                ref={waveBoxRef}
+                                className="relative w-full h-52 overflow-hidden"
+                            >
+                                <canvas
+                                    ref={canvasRef}
+                                    onPointerDown={handleCanvasPointerDown}
+                                    onPointerMove={handleCanvasPointerMove}
+                                    onPointerUp={handleCanvasPointerUp}
+                                    onPointerCancel={handleCanvasPointerUp}
+                                    className={`w-full h-full block touch-none ${
+                                        activeBuffer && !isDecoding && !loadError
+                                            ? "cursor-crosshair opacity-100"
+                                            : "opacity-0 pointer-events-none"
+                                    }`}
+                                />
+                                {(isDecoding || loadError || !activeBuffer) && (
+                                    <div className="absolute inset-0 flex items-center justify-center px-6 text-center pointer-events-none">
+                                        {isDecoding ? (
+                                            <p className="text-xs text-[var(--text-secondary)] animate-pulse">
+                                                {t("lirMaker.loadingWaveform")}
+                                            </p>
+                                        ) : loadError ? (
+                                            <p className="text-xs text-rose-400">{loadError}</p>
+                                        ) : (
+                                            <p className="text-xs text-[var(--text-muted)]">
+                                                {t("lirMaker.emptyWaveform")}
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Horizontal Zoom Pan */}
+                            {activeBuffer && zoom > 1 && (
+                                <div className="flex items-center gap-3 px-4 sm:px-5 py-2 border-t border-[var(--border-subtle)]">
+                                    <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
+                                        {formatTimePrecise(viewStart)}
+                                    </span>
+                                    <input
+                                        type="range"
+                                        min={0}
+                                        max={1}
+                                        step={0.005}
+                                        value={scrollRatio}
+                                        onChange={(e) =>
+                                            setScrollRatio(parseFloat(e.target.value))
+                                        }
+                                        className="w-full"
+                                    />
+                                    <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
+                                        {formatTimePrecise(viewEnd)}
+                                    </span>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Region Quick Selector & Transport Strip */}
+                        {activeBuffer && (
+                            <div className="px-4 sm:px-5 py-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    {regions.map((reg, idx) => {
+                                        const isFocus = reg.id === activeRegion.id;
+                                        const pal =
+                                            idx === 0
+                                                ? null
+                                                : REGION_PALETTE[
+                                                      (idx - 1 + REGION_PALETTE.length) %
+                                                          REGION_PALETTE.length
+                                                  ];
+                                        return (
+                                            <button
+                                                key={reg.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    setActiveRegionId(reg.id);
+                                                    setCursorTime(reg.start);
+                                                }}
+                                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 ui-control text-xs font-mono border transition-colors cursor-pointer ${
+                                                    isFocus
+                                                        ? "bg-[var(--accent-subtle)] border-[var(--accent)] text-[var(--text-primary)] font-semibold"
+                                                        : "bg-[var(--bg-inner)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                                }`}
+                                            >
+                                                <span
+                                                    style={
+                                                        !isFocus && pal
+                                                            ? { color: pal.hex }
+                                                            : undefined
+                                                    }
+                                                >
+                                                    #{idx + 1}
+                                                </span>
+                                                <span className="tabular-nums text-[11px]">
+                                                    {formatTimePrecise(reg.end - reg.start)}
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+
+                                    <button
+                                        type="button"
+                                        onClick={handleAddNewRegionButton}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 ui-control bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] text-xs font-semibold cursor-pointer"
+                                    >
+                                        <Plus className="w-3.5 h-3.5" />
+                                        <span>{t("lirMaker.addRegionBtn").replace(/^\+\s*/, "")}</span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        disabled={!canInvertCut}
+                                        onClick={handleInvertActiveSelection}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                                    >
+                                        <Split className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                                        <span>{t("lirMaker.invertCutBtn")}</span>
+                                    </button>
+
+                                    {regions.length > 1 && (
+                                        <button
+                                            type="button"
+                                            onClick={handleSortRegionsByTime}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                        >
+                                            <ArrowUpDown className="w-3.5 h-3.5" />
+                                            <span>{t("lirMaker.sortRegionsBtn")}</span>
+                                        </button>
+                                    )}
+
+                                    <button
+                                        type="button"
+                                        onClick={handleResetTrim}
+                                        title={t("lirMaker.resetTrim")}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                    >
+                                        <RotateCcw className="w-3.5 h-3.5" />
+                                        <span>{t("lirMaker.resetTrim")}</span>
+                                    </button>
+                                </div>
+
                                 <div className="flex items-center gap-2">
                                     <Volume2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                                     <input
@@ -2558,386 +2507,382 @@ export function LirMakerView({
                                         step={0.05}
                                         value={previewVolume}
                                         onChange={(e) =>
-                                            setPreviewVolume(
-                                                parseFloat(e.target.value),
-                                            )
+                                            setPreviewVolume(parseFloat(e.target.value))
                                         }
                                         title={t("lirMaker.previewVolume")}
                                         className="w-24"
                                     />
                                 </div>
-
-                                <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
-                                    <span className="text-[var(--text-secondary)]">
-                                        {t("lirMaker.selectedDuration")}:{" "}
-                                        <strong className="text-[var(--accent-text)]">
-                                            {formatTimePrecise(totalRegionsDuration)}
-                                        </strong>
-                                    </span>
-                                    <span className="text-[var(--text-muted)]">
-                                        / {formatTimePrecise(fullDuration)}
-                                    </span>
-                                </div>
                             </div>
-                        </div>
+                        )}
 
-                        {/* Active Region Start / End Nudge Grid */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            {/* Start Time Box */}
-                            <div className="p-3.5 ui-inner bg-[var(--bg-inner)] border border-[var(--border-subtle)] flex flex-col gap-2">
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                                        <span>{t("lirMaker.startTime")}</span>
-                                        <span
-                                            className="px-1.5 py-0.2 ui-control text-[10px] font-mono bg-[var(--accent-subtle)] text-[var(--accent-text)]"
-                                            style={
-                                                activeBadgeColor
-                                                    ? { color: activeBadgeColor.hex }
-                                                    : undefined
-                                            }
-                                        >
-                                            #{activeRegionIndex + 1}
+                        {/* Precision Start / End Nudge Grid (Hairline Divided) */}
+                        {activeBuffer && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+                                <div className="p-4 flex flex-col gap-2.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                                            {t("lirMaker.startTime")}{" "}
+                                            <span
+                                                className="font-mono text-[var(--accent-text)] ml-1"
+                                                style={
+                                                    activeBadgeColor
+                                                        ? { color: activeBadgeColor.hex }
+                                                        : undefined
+                                                }
+                                            >
+                                                #{activeRegionIndex + 1}
+                                            </span>
                                         </span>
-                                    </span>
-                                    <span className="text-sm font-mono font-bold tabular-nums text-[var(--accent-text)]">
-                                        {formatTimePrecise(trimStart)}
-                                    </span>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    {[-0.5, -0.1, -0.01, 0.01, 0.1, 0.5].map(
-                                        (d) => (
+                                        <span className="text-sm font-mono font-bold tabular-nums text-[var(--accent-text)]">
+                                            {formatTimePrecise(trimStart)}
+                                        </span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        {[-0.5, -0.1, -0.01, 0.01, 0.1, 0.5].map((d) => (
                                             <button
                                                 key={`s-${d}`}
                                                 type="button"
                                                 onClick={() => nudgeActiveStart(d)}
-                                                className="px-2 py-1 ui-control bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                                className="px-2 py-1 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[11px] font-mono tabular-nums text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                                             >
                                                 {d > 0 ? `+${d}s` : `${d}s`}
                                             </button>
-                                        ),
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            const refSec =
-                                                playheadTime !== null
-                                                    ? playheadTime
-                                                    : cursorTime;
-                                            setRegions((prev) =>
-                                                prev.map((r) =>
-                                                    r.id === activeRegion.id
-                                                        ? {
-                                                              ...r,
-                                                              start: Math.max(
-                                                                  0,
-                                                                  Math.min(
-                                                                      r.end - MIN_CLIP_SECONDS,
-                                                                      refSec,
+                                        ))}
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const refSec =
+                                                    playheadTime !== null
+                                                        ? playheadTime
+                                                        : cursorTime;
+                                                setRegions((prev) =>
+                                                    prev.map((r) =>
+                                                        r.id === activeRegion.id
+                                                            ? {
+                                                                  ...r,
+                                                                  start: Math.max(
+                                                                      0,
+                                                                      Math.min(
+                                                                          r.end - MIN_CLIP_SECONDS,
+                                                                          refSec,
+                                                                      ),
                                                                   ),
-                                                              ),
-                                                              isPristineFull: false,
-                                                              addedToLibrary: false,
-                                                          }
-                                                        : r,
-                                                ),
-                                            );
-                                        }}
-                                        className="ml-auto px-2.5 py-1 ui-control bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] text-[11px] font-medium cursor-pointer"
-                                    >
-                                        {t("lirMaker.markStartHere")}
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* End Time Box */}
-                            <div className="p-3.5 ui-inner bg-[var(--bg-inner)] border border-[var(--border-subtle)] flex flex-col gap-2">
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                                        <span>{t("lirMaker.endTime")}</span>
-                                        <span
-                                            className="px-1.5 py-0.2 ui-control text-[10px] font-mono bg-[var(--accent-subtle)] text-[var(--accent-text)]"
-                                            style={
-                                                activeBadgeColor
-                                                    ? { color: activeBadgeColor.hex }
-                                                    : undefined
-                                            }
+                                                                  isPristineFull: false,
+                                                                  addedToLibrary: false,
+                                                              }
+                                                            : r,
+                                                    ),
+                                                );
+                                            }}
+                                            className="ml-auto px-2.5 py-1 ui-control bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] text-[11px] font-medium cursor-pointer"
                                         >
-                                            #{activeRegionIndex + 1}
-                                        </span>
-                                    </span>
-                                    <span className="text-sm font-mono font-bold tabular-nums text-[var(--accent-text)]">
-                                        {formatTimePrecise(trimEnd)}
-                                    </span>
+                                            {t("lirMaker.markStartHere")}
+                                        </button>
+                                    </div>
                                 </div>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    {[-0.5, -0.1, -0.01, 0.01, 0.1, 0.5].map(
-                                        (d) => (
+
+                                <div className="p-4 flex flex-col gap-2.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                                            {t("lirMaker.endTime")}{" "}
+                                            <span
+                                                className="font-mono text-[var(--accent-text)] ml-1"
+                                                style={
+                                                    activeBadgeColor
+                                                        ? { color: activeBadgeColor.hex }
+                                                        : undefined
+                                                }
+                                            >
+                                                #{activeRegionIndex + 1}
+                                            </span>
+                                        </span>
+                                        <span className="text-sm font-mono font-bold tabular-nums text-[var(--accent-text)]">
+                                            {formatTimePrecise(trimEnd)}
+                                        </span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        {[-0.5, -0.1, -0.01, 0.01, 0.1, 0.5].map((d) => (
                                             <button
                                                 key={`e-${d}`}
                                                 type="button"
                                                 onClick={() => nudgeActiveEnd(d)}
-                                                className="px-2 py-1 ui-control bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                                className="px-2 py-1 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[11px] font-mono tabular-nums text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                                             >
                                                 {d > 0 ? `+${d}s` : `${d}s`}
                                             </button>
-                                        ),
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            const refSec =
-                                                playheadTime !== null
-                                                    ? playheadTime
-                                                    : cursorTime;
-                                            setRegions((prev) =>
-                                                prev.map((r) =>
-                                                    r.id === activeRegion.id
-                                                        ? {
-                                                              ...r,
-                                                              end: Math.min(
-                                                                  fullDuration,
-                                                                  Math.max(
-                                                                      r.start + MIN_CLIP_SECONDS,
-                                                                      refSec,
+                                        ))}
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const refSec =
+                                                    playheadTime !== null
+                                                        ? playheadTime
+                                                        : cursorTime;
+                                                setRegions((prev) =>
+                                                    prev.map((r) =>
+                                                        r.id === activeRegion.id
+                                                            ? {
+                                                                  ...r,
+                                                                  end: Math.min(
+                                                                      fullDuration,
+                                                                      Math.max(
+                                                                          r.start + MIN_CLIP_SECONDS,
+                                                                          refSec,
+                                                                      ),
                                                                   ),
-                                                              ),
-                                                              isPristineFull: false,
-                                                              addedToLibrary: false,
-                                                          }
-                                                        : r,
-                                                ),
-                                            );
-                                        }}
-                                        className="ml-auto px-2.5 py-1 ui-control bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] text-[11px] font-medium cursor-pointer"
-                                    >
-                                        {t("lirMaker.markEndHere")}
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Labeled Slice Selections & Direct Add-to-Library List */}
-                        <div className="p-4 ui-inner bg-[var(--bg-inner)] border border-[var(--border-subtle)] flex flex-col gap-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-start gap-2">
-                                    <Tag className="w-4 h-4 text-[var(--accent-text)] mt-0.5 shrink-0" />
-                                    <div>
-                                        <h3 className="text-xs font-semibold text-[var(--text-primary)]">
-                                            {t("lirMaker.regionsListTitle", {
-                                                count: regions.length,
-                                            })}
-                                        </h3>
-                                        <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                                            {t("lirMaker.regionsListHint")}
-                                        </p>
+                                                                  isPristineFull: false,
+                                                                  addedToLibrary: false,
+                                                              }
+                                                            : r,
+                                                    ),
+                                                );
+                                            }}
+                                            className="ml-auto px-2.5 py-1 ui-control bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] text-[11px] font-medium cursor-pointer"
+                                        >
+                                            {t("lirMaker.markEndHere")}
+                                        </button>
                                     </div>
                                 </div>
+                            </div>
+                        )}
+                    </section>
 
-                                {regions.length > 1 && (
+                    {/* Consolidated Slices / Stitch Queue Card */}
+                    {(activeBuffer || cutSegments.length > 0) && (
+                        <section className="app-card ui-card border border-[var(--border-card)] overflow-hidden flex flex-col">
+                            {/* Tab Header */}
+                            <div className="p-4 sm:px-5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)]">
+                                <div className="inline-flex p-1 ui-control bg-[var(--bg-inner)] border border-[var(--border-subtle)] gap-1">
+                                    <button
+                                        type="button"
+                                        onClick={() => setStudioTab("regions")}
+                                        className={`px-3 py-1.5 ui-control text-xs font-semibold transition-colors cursor-pointer ${
+                                            studioTab === "regions"
+                                                ? "btn-accent"
+                                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                        }`}
+                                    >
+                                        {t("lirMaker.regionsListTitle", {
+                                            count: regions.length,
+                                        })}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setStudioTab("queue")}
+                                        className={`px-3 py-1.5 ui-control text-xs font-semibold transition-colors cursor-pointer ${
+                                            studioTab === "queue"
+                                                ? "btn-accent"
+                                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                        }`}
+                                    >
+                                        {t("lirMaker.segmentsSectionTitle", {
+                                            count: cutSegments.length,
+                                        })}
+                                    </button>
+                                </div>
+
+                                {studioTab === "regions" && activeBuffer && (
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <span className="text-[11px] font-mono text-[var(--text-muted)]">
-                                            {t("lirMaker.regionSelectedCount", {
-                                                selected: selectedRegionsForSeparate.length,
-                                                total: regions.length,
-                                            })}
+                                        {regions.length > 1 && (
+                                            <button
+                                                type="button"
+                                                onClick={handleToggleAllRegionsSelectedForExport}
+                                                className="px-2.5 py-1.5 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                            >
+                                                {regions.every((r) => r.selectedForExport !== false)
+                                                    ? t("lirMaker.regionToggleAllDeselect")
+                                                    : t("lirMaker.regionToggleAllSelect")}
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                handleAddWaveformRegionsToQueue();
+                                                setStudioTab("queue");
+                                            }}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                                        >
+                                            <Layers className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                                            <span>{t("lirMaker.addSegmentBtn")}</span>
+                                        </button>
+                                    </div>
+                                )}
+
+                                {studioTab === "queue" && cutSegments.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-xs font-mono tabular-nums text-[var(--text-secondary)]">
+                                            {formatTimePrecise(totalCombinedQueueDuration)}
                                         </span>
                                         <button
                                             type="button"
-                                            onClick={handleToggleAllRegionsSelectedForExport}
-                                            className="px-2.5 py-1 ui-control bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                            onClick={toggleCombinedQueuePreview}
+                                            className={`flex items-center gap-1.5 px-3 py-1.5 ui-control text-xs font-semibold cursor-pointer ${
+                                                isPreviewingQueue
+                                                    ? "bg-rose-950/80 hover:bg-rose-900 border border-rose-700 text-rose-200"
+                                                    : "btn-accent"
+                                            }`}
                                         >
-                                            {regions.every(
-                                                (r) => r.selectedForExport !== false,
-                                            )
-                                                ? t("lirMaker.regionToggleAllDeselect")
-                                                : t("lirMaker.regionToggleAllSelect")}
+                                            {isPreviewingQueue ? (
+                                                <>
+                                                    <Square className="w-3 h-3 fill-current" />
+                                                    <span>{t("lirMaker.stopSelection")}</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Play className="w-3 h-3 fill-current" />
+                                                    <span>{t("lirMaker.playCombined")}</span>
+                                                </>
+                                            )}
                                         </button>
                                         <button
                                             type="button"
-                                            disabled={
-                                                selectedRegionsForSeparate.length === 0
-                                            }
-                                            onClick={handleAddAsSeparateSounds}
-                                            className="btn-accent inline-flex items-center gap-1.5 px-3 py-1.5 ui-control text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                                            onClick={handleClearSegments}
+                                            className="px-3 py-1.5 ui-control text-xs font-medium bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-rose-400 cursor-pointer"
                                         >
-                                            <Layers className="w-3.5 h-3.5" />
-                                            <span>
-                                                {t("lirMaker.addSeparateToBoardBtn", {
-                                                    count: selectedRegionsForSeparate.length,
-                                                })}
-                                            </span>
+                                            {t("lirMaker.clearSegments")}
                                         </button>
                                     </div>
                                 )}
                             </div>
 
-                            <div className="flex flex-col gap-2">
-                                {regions.map((reg, idx) => {
-                                    const isFocus = reg.id === activeRegion.id;
-                                    const isPlayingThis =
-                                        isPlaying && playingSegmentId === reg.id;
-                                    const isCapturingThisHk =
-                                        capturingRegionHotkeyId === reg.id;
-                                    const dur = Math.max(
-                                        MIN_CLIP_SECONDS,
-                                        reg.end - reg.start,
-                                    );
-                                    const pal =
-                                        idx === 0
-                                            ? null
-                                            : REGION_PALETTE[
-                                                  (idx - 1 + REGION_PALETTE.length) %
-                                                      REGION_PALETTE.length
-                                              ];
-                                    const previewTitle = buildSliceTitle(
-                                        reg.label,
-                                        idx,
-                                    );
+                            {/* Tab Body: Regions List */}
+                            {studioTab === "regions" && activeBuffer && (
+                                <div className="divide-y divide-[var(--border-subtle)]">
+                                    {regions.map((reg, idx) => {
+                                        const isFocus = reg.id === activeRegion.id;
+                                        const isPlayingThis =
+                                            isPlaying && playingSegmentId === reg.id;
+                                        const isCapturingThisHk =
+                                            capturingRegionHotkeyId === reg.id;
+                                        const dur = Math.max(MIN_CLIP_SECONDS, reg.end - reg.start);
+                                        const pal =
+                                            idx === 0
+                                                ? null
+                                                : REGION_PALETTE[
+                                                      (idx - 1 + REGION_PALETTE.length) %
+                                                          REGION_PALETTE.length
+                                                  ];
+                                        const previewTitle = buildSliceTitle(reg.label, idx);
 
-                                    return (
-                                        <div
-                                            key={reg.id}
-                                            onClick={() => {
-                                                setActiveRegionId(reg.id);
-                                                setCursorTime(reg.start);
-                                            }}
-                                            className={`flex flex-col gap-2 p-3 ui-inner border transition-colors cursor-pointer ${
-                                                isFocus
-                                                    ? "bg-[var(--accent-subtle)]/40 border-[var(--accent)]"
-                                                    : "bg-[var(--bg-card)] border-[var(--border-subtle)] hover:border-[var(--border-hover)]"
-                                            }`}
-                                        >
-                                            <div className="flex flex-wrap items-center gap-2.5">
-                                                {regions.length > 1 && (
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={
-                                                            reg.selectedForExport !==
-                                                            false
+                                        return (
+                                            <div
+                                                key={reg.id}
+                                                onClick={() => {
+                                                    setActiveRegionId(reg.id);
+                                                    setCursorTime(reg.start);
+                                                }}
+                                                className={`px-4 sm:px-5 py-3.5 flex flex-col gap-2.5 transition-colors cursor-pointer ${
+                                                    isFocus
+                                                        ? "bg-[var(--accent-subtle)]/25"
+                                                        : "hover:bg-[var(--bg-card-hover)]"
+                                                }`}
+                                            >
+                                                <div className="flex flex-wrap items-center gap-2.5">
+                                                    {regions.length > 1 && (
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={reg.selectedForExport !== false}
+                                                            onClick={(e) => e.stopPropagation()}
+                                                            onChange={() =>
+                                                                handleToggleRegionSelectedForExport(
+                                                                    reg.id,
+                                                                )
+                                                            }
+                                                            className="w-4 h-4 accent-[var(--accent)] cursor-pointer shrink-0"
+                                                        />
+                                                    )}
+
+                                                    <span
+                                                        className="text-xs font-mono font-bold tabular-nums w-6 shrink-0"
+                                                        style={
+                                                            !isFocus && pal
+                                                                ? { color: pal.hex }
+                                                                : { color: "var(--accent-text)" }
                                                         }
-                                                        onClick={(e) =>
-                                                            e.stopPropagation()
-                                                        }
-                                                        onChange={() =>
-                                                            handleToggleRegionSelectedForExport(
-                                                                reg.id,
-                                                            )
-                                                        }
-                                                        className="w-4 h-4 accent-[var(--accent)] cursor-pointer shrink-0"
-                                                    />
-                                                )}
-
-                                                <span
-                                                    className="px-2 py-0.5 ui-control text-[11px] font-mono font-bold bg-[var(--bg-inner)] border border-[var(--border-subtle)] shrink-0"
-                                                    style={
-                                                        !isFocus && pal
-                                                            ? { color: pal.hex }
-                                                            : undefined
-                                                    }
-                                                >
-                                                    #{idx + 1}
-                                                </span>
-
-                                                <div
-                                                    className="flex-1 min-w-[180px]"
-                                                    onClick={(e) =>
-                                                        e.stopPropagation()
-                                                    }
-                                                >
-                                                    <input
-                                                        type="text"
-                                                        value={reg.label ?? ""}
-                                                        onFocus={() => {
-                                                            setActiveRegionId(
-                                                                reg.id,
-                                                            );
-                                                            setCursorTime(
-                                                                reg.start,
-                                                            );
-                                                        }}
-                                                        onChange={(e) =>
-                                                            handleUpdateRegionLabel(
-                                                                reg.id,
-                                                                e.target.value,
-                                                            )
-                                                        }
-                                                        placeholder={t(
-                                                            "lirMaker.regionLabelPlaceholder",
-                                                        )}
-                                                        className="w-full px-3 py-1.5 ui-input bg-[var(--bg-input)] border border-[var(--border-input)] text-xs font-medium text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
-                                                    />
-                                                </div>
-
-                                                <div className="text-[11px] font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
-                                                    {formatTimePrecise(reg.start)}{" "}
-                                                    → {formatTimePrecise(reg.end)}{" "}
-                                                    <span className="text-[var(--accent-text)] font-semibold">
-                                                        ({formatTimePrecise(dur)})
-                                                    </span>
-                                                </div>
-
-                                                {/* Per-region Hotkey Capture */}
-                                                <div
-                                                    className="flex items-center gap-1 shrink-0"
-                                                    onClick={(e) =>
-                                                        e.stopPropagation()
-                                                    }
-                                                >
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setIsCapturingHotkey(
-                                                                false,
-                                                            );
-                                                            setCapturingRegionHotkeyId(
-                                                                isCapturingThisHk
-                                                                    ? null
-                                                                    : reg.id,
-                                                            );
-                                                        }}
-                                                        className={`inline-flex items-center gap-1 px-2 py-1 ui-control text-[11px] font-mono border cursor-pointer ${
-                                                            isCapturingThisHk
-                                                                ? "bg-[var(--accent-subtle)] border-[var(--accent)] text-[var(--accent-text)] animate-pulse"
-                                                                : reg.hotkey
-                                                                  ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)] font-semibold"
-                                                                  : "bg-[var(--bg-inner)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                                                        }`}
                                                     >
-                                                        <Keyboard className="w-3 h-3" />
-                                                        <span>
-                                                            {isCapturingThisHk
-                                                                ? t(
-                                                                      "common.pressKey",
-                                                                  )
-                                                                : reg.hotkey ||
-                                                                  t(
-                                                                      "lirMaker.regionHotkeyAssign",
-                                                                  )}
-                                                        </span>
-                                                    </button>
-                                                    {reg.hotkey &&
-                                                        !isCapturingThisHk && (
+                                                        #{idx + 1}
+                                                    </span>
+
+                                                    <div
+                                                        className="flex-1 min-w-[160px]"
+                                                        onClick={(e) => e.stopPropagation()}
+                                                    >
+                                                        <input
+                                                            type="text"
+                                                            value={reg.label ?? ""}
+                                                            onFocus={() => {
+                                                                setActiveRegionId(reg.id);
+                                                                setCursorTime(reg.start);
+                                                            }}
+                                                            onChange={(e) =>
+                                                                handleUpdateRegionLabel(
+                                                                    reg.id,
+                                                                    e.target.value,
+                                                                )
+                                                            }
+                                                            placeholder={t(
+                                                                "lirMaker.regionLabelPlaceholder",
+                                                            )}
+                                                            className="w-full px-3 py-1.5 ui-input bg-[var(--bg-input)] border border-[var(--border-input)] text-xs font-medium text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                                                        />
+                                                    </div>
+
+                                                    <span className="text-[11px] font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
+                                                        {formatTimePrecise(reg.start)} →{" "}
+                                                        {formatTimePrecise(reg.end)} ·{" "}
+                                                        <strong className="text-[var(--accent-text)]">
+                                                            {formatTimePrecise(dur)}
+                                                        </strong>
+                                                    </span>
+
+                                                    <div
+                                                        className="flex items-center gap-1 shrink-0"
+                                                        onClick={(e) => e.stopPropagation()}
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setIsCapturingHotkey(false);
+                                                                setCapturingRegionHotkeyId(
+                                                                    isCapturingThisHk
+                                                                        ? null
+                                                                        : reg.id,
+                                                                );
+                                                            }}
+                                                            className={`inline-flex items-center gap-1 px-2 py-1 ui-control text-[11px] font-mono border cursor-pointer ${
+                                                                isCapturingThisHk
+                                                                    ? "bg-[var(--accent-subtle)] border-[var(--accent)] text-[var(--accent-text)] animate-pulse"
+                                                                    : reg.hotkey
+                                                                      ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)] font-semibold"
+                                                                      : "bg-[var(--bg-inner)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                                            }`}
+                                                        >
+                                                            <Keyboard className="w-3 h-3" />
+                                                            <span>
+                                                                {isCapturingThisHk
+                                                                    ? t("common.pressKey")
+                                                                    : reg.hotkey ||
+                                                                      t(
+                                                                          "lirMaker.regionHotkeyAssign",
+                                                                      )}
+                                                            </span>
+                                                        </button>
+                                                        {reg.hotkey && !isCapturingThisHk && (
                                                             <button
                                                                 type="button"
-                                                                title={t(
-                                                                    "lirMaker.regionHotkeyClear",
-                                                                )}
+                                                                title={t("lirMaker.regionHotkeyClear")}
                                                                 onClick={() =>
-                                                                    setRegions(
-                                                                        (prev) =>
-                                                                            prev.map(
-                                                                                (
-                                                                                    r,
-                                                                                ) =>
-                                                                                    r.id ===
-                                                                                    reg.id
-                                                                                        ? {
-                                                                                              ...r,
-                                                                                              hotkey: undefined,
-                                                                                              addedToLibrary: false,
-                                                                                          }
-                                                                                        : r,
-                                                                            ),
+                                                                    setRegions((prev) =>
+                                                                        prev.map((r) =>
+                                                                            r.id === reg.id
+                                                                                ? {
+                                                                                      ...r,
+                                                                                      hotkey: undefined,
+                                                                                      addedToLibrary: false,
+                                                                                  }
+                                                                                : r,
+                                                                        ),
                                                                     )
                                                                 }
                                                                 className="p-1 ui-control text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
@@ -2945,471 +2890,373 @@ export function LirMakerView({
                                                                 <X className="w-3 h-3" />
                                                             </button>
                                                         )}
-                                                </div>
+                                                    </div>
 
-                                                {/* Preview Single Region */}
-                                                <button
-                                                    type="button"
-                                                    title={t(
-                                                        "lirMaker.previewSegmentTitle",
-                                                    )}
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        if (
-                                                            isPlayingThis &&
-                                                            previewMode ===
-                                                                "single-region"
-                                                        ) {
-                                                            stopPreview();
-                                                        } else {
-                                                            startSingleRegionPreview(
-                                                                reg,
-                                                            );
-                                                        }
-                                                    }}
-                                                    className="p-1.5 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--accent-text)] cursor-pointer shrink-0"
-                                                >
-                                                    {isPlayingThis &&
-                                                    previewMode ===
-                                                        "single-region" ? (
-                                                        <Square className="w-3.5 h-3.5 fill-current" />
-                                                    ) : (
-                                                        <Play className="w-3.5 h-3.5 fill-current" />
-                                                    )}
-                                                </button>
-
-                                                {/* Direct Add THIS Slice Alone to Library */}
-                                                <button
-                                                    type="button"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        handleAddSingleRegionToBoard(
-                                                            reg,
-                                                            idx,
-                                                        );
-                                                    }}
-                                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 ui-control text-[11px] font-semibold border transition-colors cursor-pointer shrink-0 ${
-                                                        reg.addedToLibrary
-                                                            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25"
-                                                            : "bg-[var(--accent-subtle)] hover:brightness-110 border-[var(--accent-border)] text-[var(--accent-text)]"
-                                                    }`}
-                                                >
-                                                    {reg.addedToLibrary ? (
-                                                        <Check className="w-3.5 h-3.5" />
-                                                    ) : (
-                                                        <Plus className="w-3.5 h-3.5" />
-                                                    )}
-                                                    <span>
-                                                        {reg.addedToLibrary
-                                                            ? t(
-                                                                  "lirMaker.regionAddedToLibrary",
-                                                              )
-                                                            : t(
-                                                                  "lirMaker.regionAddToLibrary",
-                                                              )}
-                                                    </span>
-                                                </button>
-
-                                                {regions.length > 1 && (
                                                     <button
                                                         type="button"
-                                                        title={t(
-                                                            "lirMaker.removeSegmentTitle",
-                                                        )}
+                                                        title={t("lirMaker.previewSegmentTitle")}
                                                         onClick={(e) => {
                                                             e.stopPropagation();
-                                                            handleRemoveRegion(
-                                                                reg.id,
-                                                            );
+                                                            if (
+                                                                isPlayingThis &&
+                                                                previewMode === "single-region"
+                                                            ) {
+                                                                stopPreview();
+                                                            } else {
+                                                                startSingleRegionPreview(reg);
+                                                            }
                                                         }}
-                                                        className="p-1.5 ui-control bg-[var(--bg-inner)] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer shrink-0"
+                                                        className="p-1.5 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--accent-text)] cursor-pointer shrink-0"
                                                     >
-                                                        <Trash2 className="w-3.5 h-3.5" />
-                                                    </button>
-                                                )}
-                                            </div>
-
-                                            {/* Quick Tag Presets + Library Title Preview for Active/Focused Region */}
-                                            <div
-                                                className="flex flex-wrap items-center justify-between gap-2 pl-1"
-                                                onClick={(e) =>
-                                                    e.stopPropagation()
-                                                }
-                                            >
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    {presetLabelTags.map(
-                                                        (preset) => {
-                                                            const isActiveTag =
-                                                                (
-                                                                    reg.label ??
-                                                                    ""
-                                                                ).trim() ===
-                                                                preset;
-                                                            return (
-                                                                <button
-                                                                    key={preset}
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        setActiveRegionId(
-                                                                            reg.id,
-                                                                        );
-                                                                        handleUpdateRegionLabel(
-                                                                            reg.id,
-                                                                            isActiveTag
-                                                                                ? ""
-                                                                                : preset,
-                                                                        );
-                                                                    }}
-                                                                    className={`px-2 py-0.5 ui-control text-[10px] font-medium border transition-colors cursor-pointer ${
-                                                                        isActiveTag
-                                                                            ? "bg-[var(--accent-subtle)] border-[var(--accent)] text-[var(--accent-text)] font-semibold"
-                                                                            : "bg-[var(--bg-inner)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-hover)]"
-                                                                    }`}
-                                                                >
-                                                                    {preset}
-                                                                </button>
-                                                            );
-                                                        },
-                                                    )}
-                                                </div>
-
-                                                <span className="text-[11px] text-[var(--text-muted)] truncate max-w-xs">
-                                                    {t(
-                                                        "lirMaker.regionLibraryTitlePreview",
-                                                        {
-                                                            title: previewTitle,
-                                                        },
-                                                    )}
-                                                </span>
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </div>
-
-                        {/* Push Selections to Cross-Sound Queue */}
-                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                            <motion.button
-                                type="button"
-                                whileTap={{ scale: 0.96 }}
-                                onClick={handleAddWaveformRegionsToQueue}
-                                className="flex items-center gap-2 px-3.5 py-2 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] hover:border-[var(--border-hover)] text-xs font-medium text-[var(--text-primary)] cursor-pointer"
-                            >
-                                <Layers className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                                <span>{t("lirMaker.addSegmentBtn")}</span>
-                            </motion.button>
-                        </div>
-                    </div>
-                )}
-            </section>
-
-            {/* 3. Cross-Sound Multi-Segment Stitch Queue (Optional) */}
-            {(activeBuffer || cutSegments.length > 0) && (
-                <section className="app-card ui-card border border-[var(--border-card)] p-5 flex flex-col gap-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-start gap-2.5">
-                            <Layers className="w-4 h-4 text-[var(--accent-text)] mt-0.5 shrink-0" />
-                            <div>
-                                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                                    {t("lirMaker.segmentsSectionTitle", {
-                                        count: cutSegments.length,
-                                    })}
-                                </h2>
-                                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                                    {t("lirMaker.segmentsSectionDesc")}
-                                </p>
-                            </div>
-                        </div>
-
-                        {cutSegments.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-xs font-mono tabular-nums text-[var(--text-secondary)] mr-1">
-                                    {t("lirMaker.totalCombinedDuration")}:{" "}
-                                    <strong className="text-[var(--accent-text)]">
-                                        {formatTimePrecise(totalCombinedQueueDuration)}
-                                    </strong>
-                                </span>
-
-                                <button
-                                    type="button"
-                                    onClick={toggleCombinedQueuePreview}
-                                    className={`flex items-center gap-1.5 px-3.5 py-1.5 ui-control text-xs font-semibold cursor-pointer ${
-                                        isPlaying && previewMode === "combined-queue"
-                                            ? "bg-rose-950/80 hover:bg-rose-900 border border-rose-700 text-rose-200"
-                                            : "btn-accent"
-                                    }`}
-                                >
-                                    {isPlaying && previewMode === "combined-queue" ? (
-                                        <>
-                                            <Square className="w-3 h-3 fill-current" />
-                                            <span>{t("lirMaker.stopSelection")}</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Play className="w-3 h-3 fill-current" />
-                                            <span>{t("lirMaker.playCombined")}</span>
-                                        </>
-                                    )}
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={handleClearSegments}
-                                    className="px-3 py-1.5 ui-control text-xs font-medium bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-rose-400 cursor-pointer"
-                                >
-                                    {t("lirMaker.clearSegments")}
-                                </button>
-                            </div>
-                        )}
-                    </div>
-
-                    {cutSegments.length === 0 ? (
-                        <div className="p-4 ui-inner bg-[var(--bg-inner)] border border-dashed border-[var(--border-subtle)] text-xs text-[var(--text-muted)] text-center">
-                            {t("lirMaker.segmentsEmpty")}
-                        </div>
-                    ) : (
-                        <div className="flex flex-col gap-2">
-                            {cutSegments.map((seg, index) => {
-                                const isActiveSeg =
-                                    isPlaying && playingSegmentId === seg.id;
-                                const dur = Math.max(0.05, seg.end - seg.start);
-                                return (
-                                    <div
-                                        key={seg.id}
-                                        className={`flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 ui-inner border transition-colors ${
-                                            isActiveSeg
-                                                ? "bg-[var(--accent-subtle)] border-[var(--accent)]"
-                                                : "bg-[var(--bg-inner)] border-[var(--border-subtle)] hover:border-[var(--border-hover)]"
-                                        }`}
-                                    >
-                                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                                            <span className="px-2 py-0.5 ui-control text-[11px] font-mono font-bold bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] shrink-0">
-                                                #{index + 1}
-                                            </span>
-                                            <div className="min-w-0">
-                                                <div className="flex items-center gap-2">
-                                                    <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                                                        {seg.sourceTitle}
-                                                    </p>
-                                                    {seg.label &&
-                                                        seg.label.trim() !==
-                                                            seg.sourceTitle.trim() && (
-                                                            <span className="px-2 py-0.5 ui-control text-[10px] font-semibold bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] shrink-0">
-                                                                {seg.label}
-                                                            </span>
+                                                        {isPlayingThis &&
+                                                        previewMode === "single-region" ? (
+                                                            <Square className="w-3.5 h-3.5 fill-current" />
+                                                        ) : (
+                                                            <Play className="w-3.5 h-3.5 fill-current" />
                                                         )}
+                                                    </button>
+
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            handleAddSingleRegionToBoard(reg, idx);
+                                                        }}
+                                                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 ui-control text-[11px] font-semibold border transition-colors cursor-pointer shrink-0 ${
+                                                            reg.addedToLibrary
+                                                                ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                                                                : "bg-[var(--accent-subtle)] hover:brightness-110 border-[var(--accent-border)] text-[var(--accent-text)]"
+                                                        }`}
+                                                    >
+                                                        {reg.addedToLibrary ? (
+                                                            <Check className="w-3.5 h-3.5" />
+                                                        ) : (
+                                                            <Plus className="w-3.5 h-3.5" />
+                                                        )}
+                                                        <span>
+                                                            {reg.addedToLibrary
+                                                                ? t("lirMaker.regionAddedToLibrary")
+                                                                : t("lirMaker.regionAddToLibrary")}
+                                                        </span>
+                                                    </button>
+
+                                                    {regions.length > 1 && (
+                                                        <button
+                                                            type="button"
+                                                            title={t("lirMaker.removeSegmentTitle")}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                handleRemoveRegion(reg.id);
+                                                            }}
+                                                            className="p-1.5 ui-control bg-[var(--bg-inner)] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer shrink-0"
+                                                        >
+                                                            <Trash2 className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    )}
                                                 </div>
-                                                <p className="text-[11px] font-mono text-[var(--text-secondary)] tabular-nums">
-                                                    {formatTimePrecise(seg.start)}{" "}
-                                                    → {formatTimePrecise(seg.end)}{" "}
-                                                    <span className="text-[var(--accent-text)] font-semibold">
-                                                        ({formatTimePrecise(dur)})
-                                                    </span>
-                                                </p>
-                                            </div>
-                                        </div>
 
-                                        <div className="flex items-center gap-1 shrink-0">
-                                            <button
-                                                type="button"
-                                                title={t("lirMaker.previewSegmentTitle")}
-                                                onClick={() =>
-                                                    isActiveSeg &&
-                                                    previewMode === "single-queue"
-                                                        ? stopPreview()
-                                                        : startSingleQueuePreview(seg)
-                                                }
-                                                className="p-1.5 ui-control bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--accent-text)] cursor-pointer"
-                                            >
-                                                {isActiveSeg &&
-                                                previewMode === "single-queue" ? (
-                                                    <Square className="w-3.5 h-3.5 fill-current" />
-                                                ) : (
-                                                    <Play className="w-3.5 h-3.5 fill-current" />
+                                                {/* Quick Tags shown cleanly only for the focused slice */}
+                                                {isFocus && (
+                                                    <div
+                                                        className="flex flex-wrap items-center justify-between gap-2 pl-7"
+                                                        onClick={(e) => e.stopPropagation()}
+                                                    >
+                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                            {presetLabelTags.map((preset) => {
+                                                                const isActiveTag =
+                                                                    (reg.label ?? "").trim() ===
+                                                                    preset;
+                                                                return (
+                                                                    <button
+                                                                        key={preset}
+                                                                        type="button"
+                                                                        onClick={() =>
+                                                                            handleUpdateRegionLabel(
+                                                                                reg.id,
+                                                                                isActiveTag
+                                                                                    ? ""
+                                                                                    : preset,
+                                                                            )
+                                                                        }
+                                                                        className={`px-2 py-0.5 ui-control text-[11px] font-medium border transition-colors cursor-pointer ${
+                                                                            isActiveTag
+                                                                                ? "bg-[var(--accent-subtle)] border-[var(--accent)] text-[var(--accent-text)] font-semibold"
+                                                                                : "bg-[var(--bg-inner)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                                                        }`}
+                                                                    >
+                                                                        {preset}
+                                                                    </button>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                        <span className="text-[11px] text-[var(--text-muted)] truncate max-w-xs">
+                                                            {t("lirMaker.regionLibraryTitlePreview", {
+                                                                title: previewTitle,
+                                                            })}
+                                                        </span>
+                                                    </div>
                                                 )}
-                                            </button>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
 
+                            {/* Tab Body: Stitch Queue */}
+                            {studioTab === "queue" && (
+                                <>
+                                    {cutSegments.length === 0 ? (
+                                        <div className="p-6 text-center text-xs text-[var(--text-muted)]">
+                                            {t("lirMaker.segmentsEmpty")}
+                                        </div>
+                                    ) : (
+                                        <div className="divide-y divide-[var(--border-subtle)]">
+                                            {cutSegments.map((seg, index) => {
+                                                const isActiveSeg =
+                                                    isPlaying && playingSegmentId === seg.id;
+                                                const dur = Math.max(0.05, seg.end - seg.start);
+                                                return (
+                                                    <div
+                                                        key={seg.id}
+                                                        className={`px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 transition-colors ${
+                                                            isActiveSeg
+                                                                ? "bg-[var(--accent-subtle)]/25"
+                                                                : "hover:bg-[var(--bg-card-hover)]"
+                                                        }`}
+                                                    >
+                                                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                                                            <span className="text-xs font-mono font-bold tabular-nums text-[var(--accent-text)] w-6 shrink-0">
+                                                                #{index + 1}
+                                                            </span>
+                                                            <div className="min-w-0">
+                                                                <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                                                    {seg.sourceTitle}
+                                                                    {seg.label &&
+                                                                        seg.label.trim() !==
+                                                                            seg.sourceTitle.trim() && (
+                                                                            <span className="text-[var(--accent-text)] font-normal ml-1.5">
+                                                                                · {seg.label}
+                                                                            </span>
+                                                                        )}
+                                                                </p>
+                                                                <p className="text-[11px] font-mono text-[var(--text-secondary)] tabular-nums">
+                                                                    {formatTimePrecise(seg.start)} →{" "}
+                                                                    {formatTimePrecise(seg.end)} ·{" "}
+                                                                    <strong className="text-[var(--accent-text)]">
+                                                                        {formatTimePrecise(dur)}
+                                                                    </strong>
+                                                                </p>
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="flex items-center gap-1 shrink-0">
+                                                            <button
+                                                                type="button"
+                                                                title={t("lirMaker.previewSegmentTitle")}
+                                                                onClick={() =>
+                                                                    isActiveSeg &&
+                                                                    previewMode === "single-queue"
+                                                                        ? stopPreview()
+                                                                        : startSingleQueuePreview(seg)
+                                                                }
+                                                                className="p-1.5 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--accent-text)] cursor-pointer"
+                                                            >
+                                                                {isActiveSeg &&
+                                                                previewMode === "single-queue" ? (
+                                                                    <Square className="w-3.5 h-3.5 fill-current" />
+                                                                ) : (
+                                                                    <Play className="w-3.5 h-3.5 fill-current" />
+                                                                )}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                disabled={index === 0}
+                                                                title={t("lirMaker.moveUpTitle")}
+                                                                onClick={() =>
+                                                                    handleMoveSegment(index, -1)
+                                                                }
+                                                                className="p-1.5 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] disabled:opacity-35 cursor-pointer"
+                                                            >
+                                                                <ChevronUp className="w-3.5 h-3.5" />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                disabled={
+                                                                    index === cutSegments.length - 1
+                                                                }
+                                                                title={t("lirMaker.moveDownTitle")}
+                                                                onClick={() =>
+                                                                    handleMoveSegment(index, 1)
+                                                                }
+                                                                className="p-1.5 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] disabled:opacity-35 cursor-pointer"
+                                                            >
+                                                                <ChevronDown className="w-3.5 h-3.5" />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                title={t("lirMaker.duplicateSegmentTitle")}
+                                                                onClick={() =>
+                                                                    handleDuplicateSegment(index)
+                                                                }
+                                                                className="p-1.5 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                                                            >
+                                                                <Copy className="w-3.5 h-3.5" />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                title={t("lirMaker.removeSegmentTitle")}
+                                                                onClick={() =>
+                                                                    handleRemoveQueueSegment(seg.id)
+                                                                }
+                                                                className="p-1.5 ui-control bg-[var(--bg-inner)] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-rose-400 cursor-pointer"
+                                                            >
+                                                                <Trash2 className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                        </section>
+                    )}
+                </div>
+
+                {/* Right Column: Sticky Export & Save Panel */}
+                <div className="xl:col-span-4 xl:sticky xl:top-4 flex flex-col gap-5">
+                    <section className="app-card ui-card border border-[var(--border-card)] p-5 flex flex-col gap-4">
+                        <div className="pb-3 border-b border-[var(--border-subtle)]">
+                            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                                {t("lirMaker.outputSectionTitle")}
+                            </h2>
+                            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                                {t("lirMaker.outputSectionDesc")}
+                            </p>
+                        </div>
+
+                        {!showExportSection ? (
+                            <p className="text-xs text-[var(--text-muted)] py-4">
+                                {t("lirMaker.emptyWaveform")}
+                            </p>
+                        ) : (
+                            <>
+                                <div className="flex flex-col gap-3">
+                                    <div className="flex flex-col gap-1.5">
+                                        <label className="text-xs font-semibold text-[var(--text-secondary)]">
+                                            {t("lirMaker.cutTitleLabel")}
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={cutTitle}
+                                            onChange={(e) => setCutTitle(e.target.value)}
+                                            placeholder={t("lirMaker.cutTitlePlaceholder")}
+                                            className="px-3.5 py-2 ui-input bg-[var(--bg-input)] border border-[var(--border-input)] text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                                        />
+                                    </div>
+
+                                    <div className="flex flex-col gap-1.5">
+                                        <label className="text-xs font-semibold text-[var(--text-secondary)]">
+                                            {t("lirMaker.categoryLabel")}
+                                        </label>
+                                        <LirSelect
+                                            value={cutCategory}
+                                            onChange={(val) =>
+                                                setCutCategory(val as SoundCategory)
+                                            }
+                                            options={categoryOptions}
+                                            ariaLabel={t("lirMaker.categoryLabel")}
+                                            buttonClassName="py-2"
+                                        />
+                                    </div>
+
+                                    <div className="flex flex-col gap-1.5">
+                                        <label className="text-xs font-semibold text-[var(--text-secondary)]">
+                                            {t("lirMaker.hotkeyLabel")}
+                                        </label>
+                                        <div className="flex items-center gap-2">
+                                            <input
+                                                type="text"
+                                                value={cutHotkey}
+                                                onChange={(e) =>
+                                                    setCutHotkey(e.target.value.toUpperCase())
+                                                }
+                                                placeholder={t("lirMaker.hotkeyPlaceholder")}
+                                                className="flex-1 min-w-0 px-3.5 py-2 ui-input bg-[var(--bg-input)] border border-[var(--border-input)] text-sm font-mono uppercase text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                                            />
                                             <button
                                                 type="button"
-                                                disabled={index === 0}
-                                                title={t("lirMaker.moveUpTitle")}
-                                                onClick={() =>
-                                                    handleMoveSegment(index, -1)
-                                                }
-                                                className="p-1.5 ui-control bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35 cursor-pointer"
+                                                onClick={() => {
+                                                    setCapturingRegionHotkeyId(null);
+                                                    setIsCapturingHotkey((v) => !v);
+                                                }}
+                                                className={`px-3 py-2 ui-control text-xs font-semibold border cursor-pointer shrink-0 ${
+                                                    isCapturingHotkey
+                                                        ? "bg-[var(--accent-subtle)] border-[var(--accent)] text-[var(--accent-text)] animate-pulse"
+                                                        : "bg-[var(--bg-inner)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                                }`}
                                             >
-                                                <ChevronUp className="w-3.5 h-3.5" />
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                disabled={
-                                                    index === cutSegments.length - 1
-                                                }
-                                                title={t("lirMaker.moveDownTitle")}
-                                                onClick={() =>
-                                                    handleMoveSegment(index, 1)
-                                                }
-                                                className="p-1.5 ui-control bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35 cursor-pointer"
-                                            >
-                                                <ChevronDown className="w-3.5 h-3.5" />
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                title={t("lirMaker.duplicateSegmentTitle")}
-                                                onClick={() =>
-                                                    handleDuplicateSegment(index)
-                                                }
-                                                className="p-1.5 ui-control bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                                            >
-                                                <Copy className="w-3.5 h-3.5" />
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                title={t("lirMaker.removeSegmentTitle")}
-                                                onClick={() =>
-                                                    handleRemoveQueueSegment(seg.id)
-                                                }
-                                                className="p-1.5 ui-control bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-rose-400 cursor-pointer"
-                                            >
-                                                <Trash2 className="w-3.5 h-3.5" />
+                                                {isCapturingHotkey
+                                                    ? t("common.pressKey")
+                                                    : t("common.noHotkey")}
                                             </button>
                                         </div>
                                     </div>
-                                );
-                            })}
-                        </div>
-                    )}
-                </section>
-            )}
+                                </div>
 
-            {/* 4. Save Cut(s) to Board (Zero Re-Render) */}
-            {showExportSection && (
-                <section className="app-card ui-card border border-[var(--border-card)] p-5 flex flex-col gap-4">
-                    <div>
-                        <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                            {t("lirMaker.outputSectionTitle")}
-                        </h2>
-                        <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                            {t("lirMaker.outputSectionDesc")}
-                        </p>
-                    </div>
+                                <div className="flex flex-col gap-2 pt-3 border-t border-[var(--border-subtle)]">
+                                    <motion.button
+                                        type="button"
+                                        whileTap={{ scale: 0.97 }}
+                                        onClick={handleAddCut}
+                                        className="btn-accent w-full flex items-center justify-center gap-2 px-4 py-2.5 ui-control text-xs font-semibold cursor-pointer"
+                                    >
+                                        <Plus className="w-4 h-4" />
+                                        <span>
+                                            {effectiveExportList.length > 1
+                                                ? t("lirMaker.addCombinedToBoardBtn", {
+                                                      count: effectiveExportList.length,
+                                                  })
+                                                : t("lirMaker.addToBoardBtn")}
+                                        </span>
+                                    </motion.button>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                        <div className="flex flex-col gap-1.5">
-                            <label className="text-xs font-semibold text-[var(--text-secondary)]">
-                                {t("lirMaker.cutTitleLabel")}
-                            </label>
-                            <input
-                                type="text"
-                                value={cutTitle}
-                                onChange={(e) => setCutTitle(e.target.value)}
-                                placeholder={t("lirMaker.cutTitlePlaceholder")}
-                                className="px-3.5 py-2 ui-input bg-[var(--bg-input)] border border-[var(--border-input)] text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
-                            />
-                        </div>
+                                    {effectiveExportList.length > 1 && (
+                                        <motion.button
+                                            type="button"
+                                            whileTap={{ scale: 0.97 }}
+                                            disabled={separateExportCount === 0}
+                                            onClick={handleAddAsSeparateSounds}
+                                            className="w-full flex items-center justify-center gap-2 px-4 py-2 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer disabled:opacity-40"
+                                        >
+                                            <Layers className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                                            <span>
+                                                {t("lirMaker.addSeparateToBoardBtn", {
+                                                    count: separateExportCount,
+                                                })}
+                                            </span>
+                                        </motion.button>
+                                    )}
 
-                        <div className="flex flex-col gap-1.5">
-                            <label className="text-xs font-semibold text-[var(--text-secondary)]">
-                                {t("lirMaker.categoryLabel")}
-                            </label>
-                            <LirSelect
-                                value={cutCategory}
-                                onChange={(val) =>
-                                    setCutCategory(val as SoundCategory)
-                                }
-                                options={categoryOptions}
-                                ariaLabel={t("lirMaker.categoryLabel")}
-                                buttonClassName="py-2"
-                            />
-                        </div>
-
-                        <div className="flex flex-col gap-1.5">
-                            <label className="text-xs font-semibold text-[var(--text-secondary)]">
-                                {t("lirMaker.hotkeyLabel")}
-                            </label>
-                            <div className="flex items-center gap-2">
-                                <input
-                                    type="text"
-                                    value={cutHotkey}
-                                    onChange={(e) =>
-                                        setCutHotkey(e.target.value.toUpperCase())
-                                    }
-                                    placeholder={t("lirMaker.hotkeyPlaceholder")}
-                                    className="flex-1 px-3.5 py-2 ui-input bg-[var(--bg-input)] border border-[var(--border-input)] text-sm font-mono uppercase text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
-                                />
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setCapturingRegionHotkeyId(null);
-                                        setIsCapturingHotkey((v) => !v);
-                                    }}
-                                    className={`px-3 py-2 ui-control text-xs font-semibold border cursor-pointer shrink-0 ${
-                                        isCapturingHotkey
-                                            ? "bg-[var(--accent-subtle)] border-[var(--accent)] text-[var(--accent-text)] animate-pulse"
-                                            : "bg-[var(--bg-inner)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                                    }`}
-                                >
-                                    {isCapturingHotkey
-                                        ? t("common.pressKey")
-                                        : t("common.noHotkey")}
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
-                        {sourceMode === "board" && selectedBoardSound && (
-                            <motion.button
-                                type="button"
-                                whileTap={{ scale: 0.96 }}
-                                onClick={handleUpdateOriginal}
-                                className="flex items-center gap-2 px-4 py-2.5 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
-                            >
-                                <Save className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                                <span>{t("lirMaker.updateOriginalBtn")}</span>
-                            </motion.button>
+                                    {sourceMode === "board" && selectedBoardSound && (
+                                        <motion.button
+                                            type="button"
+                                            whileTap={{ scale: 0.97 }}
+                                            onClick={handleUpdateOriginal}
+                                            className="w-full flex items-center justify-center gap-2 px-4 py-2 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+                                        >
+                                            <Save className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                                            <span>{t("lirMaker.updateOriginalBtn")}</span>
+                                        </motion.button>
+                                    )}
+                                </div>
+                            </>
                         )}
-
-                        {effectiveExportList.length > 1 && (
-                            <motion.button
-                                type="button"
-                                whileTap={{ scale: 0.96 }}
-                                disabled={separateExportCount === 0}
-                                onClick={handleAddAsSeparateSounds}
-                                className="flex items-center gap-2 px-4 py-2.5 ui-control bg-[var(--bg-inner)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer disabled:opacity-40"
-                            >
-                                <Layers className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                                <span>
-                                    {t("lirMaker.addSeparateToBoardBtn", {
-                                        count: separateExportCount,
-                                    })}
-                                </span>
-                            </motion.button>
-                        )}
-
-                        <motion.button
-                            type="button"
-                            whileHover={{ scale: 1.02 }}
-                            whileTap={{ scale: 0.96 }}
-                            onClick={handleAddCut}
-                            className="btn-accent flex items-center gap-2 px-5 py-2.5 ui-control text-xs font-semibold cursor-pointer"
-                        >
-                            <Plus className="w-4 h-4" />
-                            <span>
-                                {effectiveExportList.length > 1
-                                    ? t("lirMaker.addCombinedToBoardBtn", {
-                                          count: effectiveExportList.length,
-                                      })
-                                    : t("lirMaker.addToBoardBtn")}
-                            </span>
-                        </motion.button>
-                    </div>
-                </section>
-            )}
+                    </section>
+                </div>
+            </div>
         </div>
     );
 }
+

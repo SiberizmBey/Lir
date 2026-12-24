@@ -44,6 +44,9 @@ export interface RemoteStateSnapshot {
     preset: string;
     presets: RemoteVoicePresetInfo[];
   };
+  // Music search results produced by the desktop (Spotify / YouTube) and read
+  // by the phone. Kept loose here so the relay never rejects host payloads.
+  music?: Record<string, unknown>;
   updatedAt: number;
 }
 
@@ -209,6 +212,16 @@ export class RemoteHub {
       enabled: false,
       preset: 'natural',
       presets: [],
+    },
+    music: {
+      requestId: '',
+      provider: 'spotify',
+      query: '',
+      status: 'idle',
+      error: '',
+      results: [],
+      addedTitle: '',
+      updatedAt: 0,
     },
     updatedAt: Date.now(),
   };
@@ -597,6 +610,7 @@ export class RemoteHub {
                 : this.state.activePlaying,
               routing: msg.snapshot.routing || this.state.routing,
               voiceChanger: msg.snapshot.voiceChanger || this.state.voiceChanger,
+              music: msg.snapshot.music || this.state.music,
               updatedAt: Date.now(),
             };
             this.broadcastToClients({

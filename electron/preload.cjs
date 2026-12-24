@@ -46,6 +46,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // System info
   getPlatform: () => process.platform,
   getAppVersion: () => ipcRenderer.invoke('app:getVersion'),
+  getStartupStatus: () => ipcRenderer.invoke('startup:getStatus'),
+  setStartupMode: (mode) => ipcRenderer.invoke('startup:setMode', mode),
+  setTrayVisible: (visible) => ipcRenderer.invoke('startup:setTrayVisible', visible),
+  setCloseBehavior: (behavior) => ipcRenderer.invoke('startup:setCloseBehavior', behavior),
+  onAudioEngineCommand: (callback) => {
+    const subscription = (_event, command) => callback(command);
+    ipcRenderer.on('audio-engine:command', subscription);
+    return () => ipcRenderer.removeListener('audio-engine:command', subscription);
+  },
+  onMainWindowVisibility: (callback) => {
+    const subscription = (_event, visible) => callback(Boolean(visible));
+    ipcRenderer.on('audio-engine:main-window-visibility', subscription);
+    return () => ipcRenderer.removeListener('audio-engine:main-window-visibility', subscription);
+  },
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   openUpdateRelease: (url) => ipcRenderer.send('updates:openRelease', url),
   

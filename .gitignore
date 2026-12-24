@@ -9,3 +9,12 @@ Thumbs.db
 *.tsbuildinfo
 .env*
 !.env.example
+
+# Firebase / Firestore
+firebase-applet-config.json
+firebase-debug.log
+firebase-debug.*.log
+.firebase/
+*-firebase-adminsdk-*.json
+serviceAccount*.json
+security_spec.md

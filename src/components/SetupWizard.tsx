@@ -78,7 +78,7 @@ export function SetupWizard({
     onComplete,
     onSkip,
 }: SetupWizardProps) {
-    const { t, language, setLanguage, languages } = useTranslation();
+    const { t, languageMode, setLanguage, languages } = useTranslation();
     const [stepIndex, setStepIndex] = useState(0);
     const [direction, setDirection] = useState(1);
 
@@ -630,13 +630,17 @@ export function SetupWizard({
                                                 type="button"
                                                 onClick={() => setLanguage(lang.code)}
                                                 className={`px-3 py-1.5 ui-control text-xs font-medium border transition-colors cursor-pointer flex items-center gap-1.5 ${
-                                                    language === lang.code
+                                                    languageMode === lang.code
                                                         ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)] font-semibold"
                                                         : "bg-[var(--bg-inner)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                                                 }`}
                                             >
                                                 <span>{lang.flag}</span>
-                                                <span>{lang.nativeName}</span>
+                                                <span>
+                                                    {lang.code === "auto"
+                                                        ? t("settings.languageAutoLabel")
+                                                        : lang.nativeName}
+                                                </span>
                                             </button>
                                         ))}
                                     </div>

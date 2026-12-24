@@ -1,0 +1,253 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public user profile for friend discovery and room membership (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "friendCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "photoURL", "friendCode", "createdAt", "updatedAt"]
+    },
+    "PrivateUserInfo": {
+      "title": "PrivateUserInfo",
+      "description": "Private PII user info strictly restricted to the owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "FriendCodeLookup": {
+      "title": "FriendCodeLookup",
+      "description": "O(1) lookup mapping a friend code to a user's public identity.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "uid", "displayName", "photoURL", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Friend request between two authenticated users.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "fromPhoto": { "type": "string", "maxLength": 500 },
+        "fromFriendCode": { "type": "string", "maxLength": 16 },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "toPhoto": { "type": "string", "maxLength": 500 },
+        "toFriendCode": { "type": "string", "maxLength": 16 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "fromName", "fromPhoto", "fromFriendCode", "toName", "toPhoto", "toFriendCode", "status", "createdAt", "updatedAt"]
+    },
+    "FriendEntry": {
+      "title": "FriendEntry",
+      "description": "Confirmed friend record under a user's friends subcollection.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "friendCode": { "type": "string", "maxLength": 16 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "photoURL", "friendCode", "addedAt"]
+    },
+    "FriendRoomsFeed": {
+      "title": "FriendRoomsFeed",
+      "description": "Owner-maintained summary of their friends-visible rooms for friend discovery.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rooms": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "rooms", "updatedAt"]
+    },
+    "JoinedRoomRef": {
+      "title": "JoinedRoomRef",
+      "description": "Index of rooms a user has joined.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "roomName", "ownerId", "ownerName", "joinedAt"]
+    },
+    "RoomInvite": {
+      "title": "RoomInvite",
+      "description": "O(1) invite code lookup for joining a room by code.",
+      "type": "object",
+      "properties": {
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteCode", "roomId", "ownerId", "roomName", "createdAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Collaborative Lir soundboard room with visibility, invite code, roles, and default permissions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "visibility": { "type": "string", "enum": ["friends", "invite"] },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9\\-]+$" },
+        "defaultPermissions": { "type": "object" },
+        "roles": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "ownerName", "name", "description", "visibility", "inviteCode", "defaultPermissions", "roles", "createdAt", "updatedAt"]
+    },
+    "RoomMember": {
+      "title": "RoomMember",
+      "description": "Member entry in a room with assigned roles and per-user/effective permissions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "roleIds": { "type": "array" },
+        "userPermissions": { "type": "object" },
+        "effectivePermissions": { "type": "object" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "ownerId", "displayName", "photoURL", "roleIds", "userPermissions", "effectivePermissions", "joinedAt", "updatedAt"]
+    },
+    "RoomDirectory": {
+      "title": "RoomDirectory",
+      "description": "Member directory doc gated by owner or viewMembers permission.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "members": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "members", "updatedAt"]
+    },
+    "RoomCatalog": {
+      "title": "RoomCatalog",
+      "description": "Single-doc real-time sound metadata catalog for a room.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sounds": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sounds", "updatedAt"]
+    },
+    "RoomSoundAsset": {
+      "title": "RoomSoundAsset",
+      "description": "Audio payload for a room sound (inline or chunked metadata).",
+      "type": "object",
+      "properties": {
+        "soundId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inlineAudio": { "type": "string", "maxLength": 450000 },
+        "chunkCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["soundId", "ownerId", "addedByUid", "inlineAudio", "chunkCount", "createdAt"]
+    },
+    "RoomSoundChunk": {
+      "title": "RoomSoundChunk",
+      "description": "Chunk of a larger room audio data URL.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 460000 }
+      },
+      "required": ["index", "addedByUid", "data"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public user profiles keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/PrivateUserInfo" },
+      "description": "Private PII document for user email."
+    },
+    "/friendCodes/{code}": {
+      "schema": { "$ref": "#/entities/FriendCodeLookup" },
+      "description": "Exact friend-code lookup mapping to user UID."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend requests keyed by {fromUid}_{toUid}."
+    },
+    "/users/{userId}/friends/{friendUid}": {
+      "schema": { "$ref": "#/entities/FriendEntry" },
+      "description": "User's accepted friends list."
+    },
+    "/users/{userId}/friendFeed/rooms": {
+      "schema": { "$ref": "#/entities/FriendRoomsFeed" },
+      "description": "Friends-only feed of user's public rooms."
+    },
+    "/users/{userId}/joinedRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/JoinedRoomRef" },
+      "description": "User's joined rooms index."
+    },
+    "/roomInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/RoomInvite" },
+      "description": "Exact room invite code lookup."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Room settings, roles summary, and default permissions."
+    },
+    "/rooms/{roomId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/RoomMember" },
+      "description": "Room membership and RBAC effective permissions."
+    },
+    "/rooms/{roomId}/directory/members": {
+      "schema": { "$ref": "#/entities/RoomDirectory" },
+      "description": "Member directory readable only by owner or viewMembers holders."
+    },
+    "/rooms/{roomId}/catalog/sounds": {
+      "schema": { "$ref": "#/entities/RoomCatalog" },
+      "description": "Real-time catalog of room sound entries."
+    },
+    "/rooms/{roomId}/soundAssets/{soundId}": {
+      "schema": { "$ref": "#/entities/RoomSoundAsset" },
+      "description": "Audio payload for room sounds."
+    },
+    "/rooms/{roomId}/soundAssets/{soundId}/chunks/{chunkIdx}": {
+      "schema": { "$ref": "#/entities/RoomSoundChunk" },
+      "description": "Chunked audio data for larger room sounds."
+    }
+  }
+}

@@ -135,6 +135,7 @@ export interface DiscordActivity {
   smallImageKey?: string;
   smallImageText?: string;
   instance?: boolean;
+  buttons?: Array<{ label: string; url: string }>;
 }
 
 export interface DiscordStatus {
@@ -294,6 +295,12 @@ export interface ElectronAPI {
   isMaximized: () => Promise<boolean>;
   getPlatform: () => string;
   getAppVersion: () => Promise<string>;
+  getStartupStatus?: () => Promise<{ startupMode: 'motor' | 'normal' | 'background' | 'none'; trayVisible: boolean; closeBehavior: 'continue' | 'quit' }>;
+  setStartupMode?: (mode: 'motor' | 'normal' | 'background' | 'none') => Promise<boolean>;
+  setTrayVisible?: (visible: boolean) => Promise<boolean>;
+  setCloseBehavior?: (behavior: 'continue' | 'quit') => Promise<boolean>;
+  onAudioEngineCommand?: (callback: (command: 'start' | 'stop') => void) => () => void;
+  onMainWindowVisibility?: (callback: (visible: boolean) => void) => () => void;
   openExternal: (url: string) => void;
   setSubtitleOverlayVisible: (visible: boolean) => Promise<boolean>;
   setSubtitleOverlaySettings: (settings: SubtitleOverlaySettings) => Promise<boolean>;
@@ -313,5 +320,139 @@ declare global {
   interface Window {
     electronAPI?: ElectronAPI;
   }
+}
+
+export type RoomPermissionKey =
+  | 'addSound'
+  | 'editSound'
+  | 'deleteSound'
+  | 'editRoomName'
+  | 'viewMembers';
+
+export type RoomPermissions = Record<RoomPermissionKey, boolean>;
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+  friendCode: string;
+}
+
+export interface FriendCodeLookup {
+  code: string;
+  uid: string;
+  displayName: string;
+  photoURL: string;
+}
+
+export interface FriendEntry {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+  friendCode: string;
+  addedAtMs: number;
+}
+
+export interface FriendRequest {
+  id: string;
+  fromUid: string;
+  toUid: string;
+  fromName: string;
+  fromPhoto: string;
+  fromFriendCode: string;
+  toName: string;
+  toPhoto: string;
+  toFriendCode: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAtMs: number;
+}
+
+export type RoomVisibility = 'friends' | 'invite';
+
+export interface RoomRole {
+  id: string;
+  name: string;
+  permissions: RoomPermissions;
+}
+
+export interface RoomSummaryForFeed {
+  roomId: string;
+  ownerId: string;
+  ownerName: string;
+  name: string;
+  description: string;
+  inviteCode: string;
+  soundCount: number;
+  updatedAtMs: number;
+}
+
+export interface JoinedRoomRef {
+  roomId: string;
+  roomName: string;
+  ownerId: string;
+  ownerName: string;
+  joinedAtMs: number;
+}
+
+export interface RoomChatMessage {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  senderPhoto: string;
+  text: string;
+  createdAtMs: number;
+}
+
+export interface Room {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  name: string;
+  description: string;
+  visibility: RoomVisibility;
+  inviteCode: string;
+  defaultPermissions: RoomPermissions;
+  roles: RoomRole[];
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface RoomMember {
+  uid: string;
+  ownerId: string;
+  displayName: string;
+  photoURL: string;
+  roleIds: string[];
+  userPermissions: RoomPermissions;
+  effectivePermissions: RoomPermissions;
+  joinCode: string;
+  joinedAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface RoomDirectoryEntry {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+  roleIds: string[];
+  effectivePermissions: RoomPermissions;
+  joinedAtMs: number;
+}
+
+export interface RoomSoundEntry {
+  id: string;
+  title: string;
+  category: string;
+  duration: number;
+  addedByUid: string;
+  addedByName: string;
+  synthPreset?: string;
+  remoteUrl?: string;
+  mimeType?: string;
+  hasAsset: boolean;
+  trimStart?: number;
+  trimEnd?: number;
+  createdAtMs: number;
+  updatedAtMs: number;
 }
 

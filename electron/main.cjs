@@ -6,6 +6,8 @@ const {
     dialog,
     shell,
     Menu,
+    Tray,
+    nativeImage,
     session,
     screen,
 } = require("electron");
@@ -14,7 +16,6 @@ const fs = require("fs");
 const { execFile, spawn } = require("child_process");
 const { promisify } = require("util");
 const execFileAsync = promisify(execFile);
-
 // Allow audio autoplay, unthrottled Web Audio, and automatic frameless media permissions
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
@@ -22,11 +23,22 @@ app.commandLine.appendSwitch("use-fake-ui-for-media-stream");
 app.commandLine.appendSwitch("allow-file-access-from-files");
 app.commandLine.appendSwitch("enable-features", "AudioServiceOutOfProcess");
 
+// Google, user-agent'ında "Electron" geçen tarayıcılarda Google ile girişi
+// reddeder; pencereler normal Chrome gibi görünsün.
+const CHROME_USER_AGENT = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome || "131.0.0.0"} Safari/537.36`;
+
+app.on("web-contents-created", (_event, contents) => {
+    if (contents.getType() === "window") {
+        contents.setUserAgent(CHROME_USER_AGENT);
+    }
+});
+
 // Completely disable default File, Edit, View, Window menu
 Menu.setApplicationMenu(null);
 
 let mainWindow = null;
 let localApiBaseUrl = "";
+let localUiBaseUrl = "";
 let stopElectronLocalApi = null;
 let subtitleOverlayWindow = null;
 let registeredShortcuts = new Set();
@@ -66,9 +78,44 @@ let subtitleOverlaySettings = {
     height: 510,
     fontSize: 17,
 };
+let tray = null;
+let trayVisible = true;
+let closeBehavior = "continue";
+let startedHidden = process.argv.includes("--hidden") || process.argv.includes("--background") || process.argv.includes("--audio-engine");
+let audioEngineWindow = null;
+let startupMode = "motor";
+let switchingToAudioEngine = false;
+let isAppInitialized = false;
+let shouldOpenMainWindow = false;
+
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+    app.quit();
+} else {
+    app.on("second-instance", () => {
+        if (isAppInitialized) showMainWindow();
+        else shouldOpenMainWindow = true;
+    });
+}
 
 function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
+}
+
+function syncWindowsStartup(mode) {
+    if (process.platform !== "win32") return;
+    app.setLoginItemSettings({
+        openAtLogin: mode !== "none",
+        openAsHidden: mode === "background" || mode === "motor",
+        path: app.getPath("exe"),
+        name: "Lir",
+        args:
+            mode === "motor"
+                ? ["--audio-engine"]
+                : mode === "background"
+                  ? ["--hidden"]
+                  : [],
+    });
 }
 
 // Authoritative disk-backed store in Electron userData (immune to localStorage quota & file:// flush issues)
@@ -304,6 +351,10 @@ try {
 }
 
 const DISCORD_CLIENT_ID = "1558769862053077114";
+const DISCORD_DOWNLOAD_URL = "https://lir.anticvalley.com.tr";
+const DEFAULT_DISCORD_BUTTONS = [
+    { label: "Lir'i İndir", url: DISCORD_DOWNLOAD_URL },
+];
 let rpcClient = null;
 let isRpcConnected = false;
 let isRpcEnabled = false;
@@ -414,6 +465,10 @@ function updateDiscordActivity(activity) {
             smallImageKey: activity.smallImageKey,
             smallImageText: activity.smallImageText,
             instance: false,
+            buttons:
+                Array.isArray(activity.buttons) && activity.buttons.length > 0
+                    ? activity.buttons.slice(0, 2)
+                    : DEFAULT_DISCORD_BUTTONS,
         };
         rpcClient.setActivity(act).catch((err) => {
             console.warn("Discord RPC setActivity hatası:", err);
@@ -507,7 +562,7 @@ function getAppIconPath() {
     return undefined;
 }
 
-function createWindow() {
+function createWindow(showOnReady = !startedHidden) {
     const iconPath = getAppIconPath();
 
     mainWindow = new BrowserWindow({
@@ -520,6 +575,7 @@ function createWindow() {
         icon: iconPath,
         frame: false, // Pure custom frameless window on all platforms
         autoHideMenuBar: true,
+        show: false,
         webPreferences: {
             preload: path.join(__dirname, "preload.cjs"),
             nodeIntegration: false,
@@ -530,13 +586,31 @@ function createWindow() {
         },
     });
 
+    mainWindow.webContents.setUserAgent(CHROME_USER_AGENT);
+    mainWindow.webContents.on("before-input-event", (event, input) => {
+        const isDevToolsShortcut =
+            input.key === "F12" ||
+            (input.control && input.shift && input.key.toLowerCase() === "i");
+
+        if (input.type === "keyDown" && isDevToolsShortcut) {
+            event.preventDefault();
+            mainWindow?.webContents.toggleDevTools();
+        }
+    });
+
     // Load local built dist file or dev server
     const distFile = path.join(__dirname, "../dist/index.html");
 
     if (process.env.VITE_DEV_SERVER_URL) {
         mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
+    } else if (fs.existsSync(distFile) && localUiBaseUrl) {
+        // Load the built UI from the local HTTP server instead of file://.
+        // Supabase/Firebase Auth (Google ile giriş) rejects file:// origins.
+        mainWindow.loadURL(localUiBaseUrl).catch(() => {
+            mainWindow?.loadFile(distFile);
+        });
     } else if (fs.existsSync(distFile)) {
-        // When built, always load local HTML file immediately (Zero network dependency!)
+        // Fallback when the local server could not start (Zero network dependency!)
         mainWindow.loadFile(distFile);
     } else {
         // Only attempt localhost if dist is not yet built
@@ -547,10 +621,23 @@ function createWindow() {
         });
     }
 
+    mainWindow.once("ready-to-show", () => {
+        if (showOnReady) {
+            mainWindow?.show();
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send(
+                    "audio-engine:main-window-visibility",
+                    true,
+                );
+            }
+        }
+    });
+
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
         if (
             url.startsWith("https://accounts.spotify.com/") ||
             url.startsWith("https://lir.anticvalley.com.tr/auth/callback") ||
+            url.startsWith("https://lir-accounts.firebaseapp.com/") ||
             url.startsWith("http://localhost:") ||
             url.startsWith("http://127.0.0.1:")
         ) {
@@ -561,6 +648,12 @@ function createWindow() {
                     height: 740,
                     autoHideMenuBar: true,
                     backgroundColor: "#09090b",
+                    webPreferences: {
+                        nodeIntegration: false,
+                        contextIsolation: true,
+                        sandbox: true,
+                        webSecurity: true,
+                    },
                 },
             };
         }
@@ -570,7 +663,14 @@ function createWindow() {
         return { action: "deny" };
     });
 
-    mainWindow.on("close", () => {
+    mainWindow.on("close", (event) => {
+        if (switchingToAudioEngine) return;
+        if (!isAppQuitting && closeBehavior === "continue" && trayVisible) {
+            event.preventDefault();
+            mainWindow.hide();
+            flushPersistentStoreSync();
+            return;
+        }
         flushPersistentStoreSync();
         try {
             session.defaultSession.flushStorageData();
@@ -586,6 +686,147 @@ function createWindow() {
             subtitleOverlayWindow.close();
         }
     });
+}
+
+function sendAudioEngineCommand(command) {
+    if (
+        audioEngineWindow &&
+        !audioEngineWindow.isDestroyed() &&
+        !audioEngineWindow.webContents.isDestroyed()
+    ) {
+        audioEngineWindow.webContents.send("audio-engine:command", command);
+    }
+}
+
+function startAudioEngineWorker() {
+    sendAudioEngineCommand("start");
+}
+
+function stopAudioEngineWorker() {
+    sendAudioEngineCommand("stop");
+    const workerWindow = audioEngineWindow;
+    audioEngineWindow = null;
+    if (workerWindow && !workerWindow.isDestroyed()) {
+        workerWindow.close();
+    }
+}
+
+function createAudioEngineWorkerWindow() {
+    if (audioEngineWindow && !audioEngineWindow.isDestroyed()) return;
+
+    const iconPath = getAppIconPath();
+    const workerWindow = new BrowserWindow({
+        width: 320,
+        height: 240,
+        show: false,
+        skipTaskbar: true,
+        frame: false,
+        title: "Lir Audio Engine",
+        icon: iconPath,
+        webPreferences: {
+            preload: path.join(__dirname, "preload.cjs"),
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: false,
+            backgroundThrottling: false,
+            webSecurity: false,
+        },
+    });
+    audioEngineWindow = workerWindow;
+
+    const distFile = path.join(__dirname, "../dist/index.html");
+    if (process.env.VITE_DEV_SERVER_URL) {
+        void workerWindow.loadURL(`${process.env.VITE_DEV_SERVER_URL}#audio-engine`);
+    } else if (fs.existsSync(distFile) && localUiBaseUrl) {
+        void workerWindow.loadURL(`${localUiBaseUrl}#audio-engine`);
+    } else if (fs.existsSync(distFile)) {
+        void workerWindow.loadFile(distFile, { hash: "audio-engine" });
+    }
+
+    workerWindow.on("closed", () => {
+        if (audioEngineWindow === workerWindow) audioEngineWindow = null;
+    });
+}
+
+function startAudioEngineOnly() {
+    stopAudioEngineWorker();
+    const windowToClose = mainWindow;
+    if (!windowToClose || windowToClose.isDestroyed()) {
+        mainWindow = null;
+        createAudioEngineWorkerWindow();
+        setTimeout(startAudioEngineWorker, 150);
+        return;
+    }
+
+    flushPersistentStoreSync();
+    switchingToAudioEngine = true;
+    windowToClose.close();
+    switchingToAudioEngine = false;
+    setTimeout(() => {
+        if (!windowToClose.isDestroyed()) windowToClose.destroy();
+        if (mainWindow === windowToClose) mainWindow = null;
+        createAudioEngineWorkerWindow();
+        setTimeout(startAudioEngineWorker, 150);
+    }, 180);
+}
+
+function showMainWindow() {
+    const hadWorker = Boolean(audioEngineWindow && !audioEngineWindow.isDestroyed());
+    stopAudioEngineWorker();
+    if (!mainWindow || mainWindow.isDestroyed()) {
+        if (hadWorker) {
+            setTimeout(() => createWindow(true), 180);
+        } else {
+            createWindow(true);
+        }
+        return;
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send(
+        "audio-engine:main-window-visibility",
+        true,
+    );
+}
+
+function destroyTray() {
+    if (tray) {
+        tray.destroy();
+        tray = null;
+    }
+}
+
+function createTray() {
+    if (tray || process.platform !== "win32") return;
+    const iconPath = getAppIconPath();
+    const trayIcon = iconPath
+        ? nativeImage.createFromPath(iconPath)
+        : nativeImage.createEmpty();
+    tray = new Tray(trayIcon);
+    tray.setToolTip("Lir");
+    const contextMenu = Menu.buildFromTemplate([
+        {
+            label: "Lir'i Aç",
+            click: showMainWindow,
+        },
+        { type: "separator" },
+        {
+            label: "Çıkış",
+            click: () => {
+                isAppQuitting = true;
+                app.quit();
+            },
+        },
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on("double-click", showMainWindow);
+}
+
+function setTrayVisible(visible) {
+    trayVisible = Boolean(visible);
+    if (trayVisible) createTray();
+    else destroyTray();
 }
 
 // Global shortcut registration
@@ -1474,6 +1715,7 @@ async function scanElectronSystemApps() {
 
 // App lifecycle
 app.whenReady().then(async () => {
+    if (!hasSingleInstanceLock) return;
     if (process.platform === "win32") {
         app.setAppUserModelId("com.lir.soundboard");
     }
@@ -1496,12 +1738,47 @@ app.whenReady().then(async () => {
     }
 
     initPersistentStore();
+    const savedStartupMode = persistedKvStore["lir.startupMode"];
+    startupMode = ["motor", "normal", "background", "none"].includes(
+        savedStartupMode,
+    )
+        ? savedStartupMode
+        : "motor";
+    if (startupMode !== savedStartupMode) {
+        persistedKvStore["lir.startupMode"] = startupMode;
+        storeDirty = true;
+    }
+    // Re-register on every launch so existing installations are migrated from
+    // Electron's runtime executable to the packaged Lir executable.
+    syncWindowsStartup(startupMode);
+    if (persistedKvStore["lir.trayVisible"] === undefined) {
+        persistedKvStore["lir.trayVisible"] = "true";
+        storeDirty = true;
+    }
+    trayVisible = persistedKvStore["lir.trayVisible"] !== "false";
+    if (persistedKvStore["lir.closeBehavior"] === undefined) {
+        persistedKvStore["lir.closeBehavior"] = "continue";
+        storeDirty = true;
+    }
+    closeBehavior =
+        persistedKvStore["lir.closeBehavior"] === "quit"
+            ? "quit"
+            : "continue";
+    startedHidden =
+        process.argv.includes("--hidden") ||
+        process.argv.includes("--background") ||
+        process.argv.includes("--audio-engine") ||
+        startupMode === "motor" ||
+        startupMode === "background";
+    flushPersistentStoreSync();
+    setTrayVisible(trayVisible);
 
     try {
         const mod = await import("./localApiServer.mjs");
         localApiBaseUrl = await mod.startLocalApiServer({
             dataDir: path.join(app.getPath("userData"), "lir-cache"),
         });
+        localUiBaseUrl = mod.getUiBaseUrl?.() || "";
         stopElectronLocalApi = mod.stopLocalApiServer;
     } catch (err) {
         console.warn("Electron local API server failed to start:", err);
@@ -1625,7 +1902,16 @@ app.whenReady().then(async () => {
         }
     });
 
-    createWindow();
+    if (startupMode === "motor" || process.argv.includes("--audio-engine")) {
+        createAudioEngineWorkerWindow();
+        setTimeout(startAudioEngineWorker, 500);
+    } else {
+        createWindow(
+            startupMode !== "background" &&
+                !process.argv.includes("--hidden") &&
+                !process.argv.includes("--background"),
+        );
+    }
     // Setup IPC Handlers
     registerSubtitleOverlayShortcut();
 
@@ -1881,7 +2167,13 @@ app.whenReady().then(async () => {
     });
 
     ipcMain.on("window:close", () => {
-        if (mainWindow) mainWindow.close();
+        if (mainWindow) {
+            if (closeBehavior === "continue" && trayVisible) {
+                mainWindow.hide();
+            } else {
+                mainWindow.close();
+            }
+        }
     });
 
     ipcMain.handle("window:isMaximized", () => {
@@ -1889,6 +2181,75 @@ app.whenReady().then(async () => {
     });
 
     ipcMain.handle("app:getVersion", () => app.getVersion());
+
+    ipcMain.handle("startup:getStatus", () => ({
+        startupMode: ["motor", "normal", "background", "none"].includes(
+            startupMode,
+        )
+            ? startupMode
+            : app.getLoginItemSettings().openAtLogin
+              ? app.getLoginItemSettings().openAsHidden
+                  ? (app.getLoginItemSettings().args || []).includes("--audio-engine")
+                      ? "motor"
+                      : "background"
+                  : "normal"
+              : "none",
+        trayVisible,
+        closeBehavior,
+    }));
+
+    ipcMain.handle("startup:setMode", (event, mode) => {
+        if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+        if (!["motor", "normal", "background", "none"].includes(mode)) return false;
+        syncWindowsStartup(mode);
+        startupMode = mode;
+        persistedKvStore["lir.startupMode"] = mode;
+        storeDirty = true;
+        schedulePersistentStoreFlush();
+
+        if (mode === "motor") {
+            setTimeout(startAudioEngineOnly, 100);
+        } else if (mode === "background") {
+            const hadWorker = Boolean(
+                audioEngineWindow && !audioEngineWindow.isDestroyed(),
+            );
+            stopAudioEngineWorker();
+            if (!mainWindow || mainWindow.isDestroyed()) {
+                if (hadWorker) setTimeout(() => createWindow(false), 180);
+                else createWindow(false);
+            }
+            else mainWindow.hide();
+        } else if (mode === "normal") {
+            stopAudioEngineWorker();
+            if (!mainWindow || mainWindow.isDestroyed()) createWindow(true);
+            else showMainWindow();
+        } else {
+            stopAudioEngineWorker();
+            if (!mainWindow || mainWindow.isDestroyed()) createWindow(true);
+            else showMainWindow();
+        }
+        return true;
+    });
+
+    ipcMain.handle("startup:setTrayVisible", (event, visible) => {
+        if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+        if (typeof visible !== "boolean") return false;
+        persistedKvStore["lir.trayVisible"] = String(visible);
+        storeDirty = true;
+        schedulePersistentStoreFlush();
+        setTrayVisible(visible);
+        return true;
+    });
+
+    ipcMain.handle("startup:setCloseBehavior", (event, behavior) => {
+        if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+        if (behavior !== "continue" && behavior !== "quit") return false;
+        closeBehavior = behavior;
+        persistedKvStore["lir.closeBehavior"] = behavior;
+        storeDirty = true;
+        schedulePersistentStoreFlush();
+        return true;
+    });
 
     ipcMain.on("shell:openExternal", (_event, url) => {
         if (url && (url.startsWith("https://") || url.startsWith("http://"))) {
@@ -1918,15 +2279,20 @@ app.whenReady().then(async () => {
     });
 
     app.on("activate", () => {
-        if (BrowserWindow.getAllWindows().length === 0) {
-            createWindow();
-        }
+        showMainWindow();
     });
+
+    isAppInitialized = true;
+    if (shouldOpenMainWindow) {
+        shouldOpenMainWindow = false;
+        showMainWindow();
+    }
 });
 
 let isQuittingAfterFlush = false;
 
 app.on("before-quit", (event) => {
+    isAppQuitting = true;
     flushPersistentStoreSync();
     try {
         session.defaultSession.flushStorageData();
@@ -1969,7 +2335,10 @@ app.on("will-quit", () => {
 
 app.on("window-all-closed", () => {
     flushPersistentStoreSync();
-    if (process.platform !== "darwin") {
+    if (
+        process.platform !== "darwin" &&
+        (closeBehavior === "quit" || !trayVisible)
+    ) {
         app.quit();
     }
 });

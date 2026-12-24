@@ -62,6 +62,7 @@ export function KoruBanner() {
 
     return (
         <div
+            data-tour="koru-banner"
             className="flex flex-col gap-2"
             onMouseEnter={() => setIsPaused(true)}
             onMouseLeave={() => setIsPaused(false)}
